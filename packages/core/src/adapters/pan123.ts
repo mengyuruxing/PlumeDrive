@@ -66,6 +66,9 @@ function getToken(ctx: AdapterContext): string {
   if (direct) return direct.replace(/^Bearer\s+/i, "").trim();
   const cookie = getCookie(ctx);
   if (!cookie) return "";
+  // 若用户直接粘贴了纯 authorToken/JWT（不带 k=v），直接识别为 token
+  const rawTrim = cookie.replace(/^Bearer\s+/i, "").trim();
+  if (rawTrim.length > 40 && !rawTrim.includes("=") && rawTrim.split(".").length === 3) return rawTrim;
   for (const part of cookie.split(";")) {
     const idx = part.indexOf("=");
     if (idx <= 0) continue;
@@ -499,7 +502,7 @@ export class Pan123Adapter implements NetdiskAdapter {
     loginUrl: "https://www.123pan.com/",
     cookieDomains: [".123pan.com", "www.123pan.com", ".123865.com", ".123912.com"],
     cookieSuccessKeys: ["authorization", "token", "authorToken", "LoginUuid"],
-    authMethods: ["cookie"],
+    authMethods: ["cookie", "token"],
     supportsQr: false,
     capabilities: {
       parseShare: true,
@@ -512,9 +515,9 @@ export class Pan123Adapter implements NetdiskAdapter {
     },
     description: "123 云盘分享链接解析、转存与账号内文件下载（支持 123pan.com / 123865.com / 123912.com）",
     tips: [
-      "点击「浏览器登录」在内嵌窗口中登录 123 云盘官网（www.123pan.com），登录成功后会自动抓取 Cookie。",
-      "也可以手动从浏览器开发者工具复制 .123pan.com 下的 Cookie（含 authorization 或 token），粘贴到 Cookie 输入框保存。",
-      "保存后建议先在「账号中心」点击验证；解析他人分享链接后可直接取直链下载，或转存到自己网盘。",
+      "点击「网页登录」在内嵌窗口中登录 123 云盘官网（www.123pan.com）。注意：123 网页版的登录令牌（authorToken）存放在页面 localStorage 而非 Cookie 中。",
+      "本工具会自动读取 localStorage 中的 authorToken 并加密保存（登录完成后 2~4 秒内自动识别导入，也可手动点悬浮条「完成并导入」）。",
+      "手动填写时既支持 Cookie，也支持直接粘贴纯 authorToken 字符串。123 云盘 token 与账号绑定，下载直链时会作为 Bearer Token 携带。",
     ],
     riskNote: "123 云盘下载直链与账号绑定，分享大文件可能受账号每月免登录流量额度限制。",
   };

@@ -32130,6 +32130,8 @@ function getToken(ctx) {
   if (direct) return direct.replace(/^Bearer\s+/i, "").trim();
   const cookie = getCookie(ctx);
   if (!cookie) return "";
+  const rawTrim = cookie.replace(/^Bearer\s+/i, "").trim();
+  if (rawTrim.length > 40 && !rawTrim.includes("=") && rawTrim.split(".").length === 3) return rawTrim;
   for (const part of cookie.split(";")) {
     const idx = part.indexOf("=");
     if (idx <= 0) continue;
@@ -32547,7 +32549,7 @@ var init_pan123 = __esm({
         loginUrl: "https://www.123pan.com/",
         cookieDomains: [".123pan.com", "www.123pan.com", ".123865.com", ".123912.com"],
         cookieSuccessKeys: ["authorization", "token", "authorToken", "LoginUuid"],
-        authMethods: ["cookie"],
+        authMethods: ["cookie", "token"],
         supportsQr: false,
         capabilities: {
           parseShare: true,
@@ -32560,9 +32562,9 @@ var init_pan123 = __esm({
         },
         description: "123 \u4E91\u76D8\u5206\u4EAB\u94FE\u63A5\u89E3\u6790\u3001\u8F6C\u5B58\u4E0E\u8D26\u53F7\u5185\u6587\u4EF6\u4E0B\u8F7D\uFF08\u652F\u6301 123pan.com / 123865.com / 123912.com\uFF09",
         tips: [
-          "\u70B9\u51FB\u300C\u6D4F\u89C8\u5668\u767B\u5F55\u300D\u5728\u5185\u5D4C\u7A97\u53E3\u4E2D\u767B\u5F55 123 \u4E91\u76D8\u5B98\u7F51\uFF08www.123pan.com\uFF09\uFF0C\u767B\u5F55\u6210\u529F\u540E\u4F1A\u81EA\u52A8\u6293\u53D6 Cookie\u3002",
-          "\u4E5F\u53EF\u4EE5\u624B\u52A8\u4ECE\u6D4F\u89C8\u5668\u5F00\u53D1\u8005\u5DE5\u5177\u590D\u5236 .123pan.com \u4E0B\u7684 Cookie\uFF08\u542B authorization \u6216 token\uFF09\uFF0C\u7C98\u8D34\u5230 Cookie \u8F93\u5165\u6846\u4FDD\u5B58\u3002",
-          "\u4FDD\u5B58\u540E\u5EFA\u8BAE\u5148\u5728\u300C\u8D26\u53F7\u4E2D\u5FC3\u300D\u70B9\u51FB\u9A8C\u8BC1\uFF1B\u89E3\u6790\u4ED6\u4EBA\u5206\u4EAB\u94FE\u63A5\u540E\u53EF\u76F4\u63A5\u53D6\u76F4\u94FE\u4E0B\u8F7D\uFF0C\u6216\u8F6C\u5B58\u5230\u81EA\u5DF1\u7F51\u76D8\u3002"
+          "\u70B9\u51FB\u300C\u7F51\u9875\u767B\u5F55\u300D\u5728\u5185\u5D4C\u7A97\u53E3\u4E2D\u767B\u5F55 123 \u4E91\u76D8\u5B98\u7F51\uFF08www.123pan.com\uFF09\u3002\u6CE8\u610F\uFF1A123 \u7F51\u9875\u7248\u7684\u767B\u5F55\u4EE4\u724C\uFF08authorToken\uFF09\u5B58\u653E\u5728\u9875\u9762 localStorage \u800C\u975E Cookie \u4E2D\u3002",
+          "\u672C\u5DE5\u5177\u4F1A\u81EA\u52A8\u8BFB\u53D6 localStorage \u4E2D\u7684 authorToken \u5E76\u52A0\u5BC6\u4FDD\u5B58\uFF08\u767B\u5F55\u5B8C\u6210\u540E 2~4 \u79D2\u5185\u81EA\u52A8\u8BC6\u522B\u5BFC\u5165\uFF0C\u4E5F\u53EF\u624B\u52A8\u70B9\u60AC\u6D6E\u6761\u300C\u5B8C\u6210\u5E76\u5BFC\u5165\u300D\uFF09\u3002",
+          "\u624B\u52A8\u586B\u5199\u65F6\u65E2\u652F\u6301 Cookie\uFF0C\u4E5F\u652F\u6301\u76F4\u63A5\u7C98\u8D34\u7EAF authorToken \u5B57\u7B26\u4E32\u3002123 \u4E91\u76D8 token \u4E0E\u8D26\u53F7\u7ED1\u5B9A\uFF0C\u4E0B\u8F7D\u76F4\u94FE\u65F6\u4F1A\u4F5C\u4E3A Bearer Token \u643A\u5E26\u3002"
         ],
         riskNote: "123 \u4E91\u76D8\u4E0B\u8F7D\u76F4\u94FE\u4E0E\u8D26\u53F7\u7ED1\u5B9A\uFF0C\u5206\u4EAB\u5927\u6587\u4EF6\u53EF\u80FD\u53D7\u8D26\u53F7\u6BCF\u6708\u514D\u767B\u5F55\u6D41\u91CF\u989D\u5EA6\u9650\u5236\u3002"
       };
@@ -67434,10 +67436,21 @@ async function startPlumeServer(opts = {}) {
   app.get("/api/accounts", (c) => c.json(facade.listAccounts()));
   app.post("/api/accounts/cookie", async (c) => {
     const b = await c.req.json();
+    const raw2 = String(b.cookie || "").trim();
+    if (b.provider === "pan123" && raw2.length > 40 && !raw2.includes("=") && raw2.split(".").length === 3) {
+      const acc2 = await facade.createAccountFromSecret({
+        provider: b.provider,
+        label: b.label,
+        secret: { token: raw2.replace(/^Bearer\s+/i, "") },
+        authMethod: "token",
+        extra: b.extra
+      });
+      return c.json(acc2);
+    }
     const acc = await facade.createAccountFromSecret({
       provider: b.provider,
       label: b.label,
-      secret: { cookie: String(b.cookie || "").trim() },
+      secret: { cookie: raw2 },
       authMethod: "cookie",
       extra: b.extra
     });
@@ -67466,12 +67479,16 @@ async function startPlumeServer(opts = {}) {
     } else if (typeof b.cookie === "string") {
       cookieStr = b.cookie;
     }
-    if (!cookieStr.trim()) return c.json({ error: { code: "EMPTY_COOKIE", message: "\u672A\u6293\u53D6\u5230\u6709\u6548 Cookie\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u5728\u7F51\u9875\u4E2D\u5B8C\u6210\u767B\u5F55\u3002" } }, 400);
+    const tokenStr = typeof b.token === "string" ? b.token.trim().replace(/^Bearer\s+/i, "") : "";
+    if (!cookieStr.trim() && !tokenStr) return c.json({ error: { code: "EMPTY_COOKIE", message: "\u672A\u6293\u53D6\u5230\u6709\u6548 Cookie \u6216 Token\uFF0C\u8BF7\u786E\u8BA4\u5DF2\u5728\u7F51\u9875\u4E2D\u5B8C\u6210\u767B\u5F55\u3002" } }, 400);
+    const secretObj = {};
+    if (cookieStr.trim()) secretObj.cookie = cookieStr.trim();
+    if (tokenStr) secretObj.token = tokenStr;
     const acc = await facade.createAccountFromSecret({
       provider: b.provider,
       label: b.label,
-      secret: { cookie: cookieStr.trim() },
-      authMethod: "cookie",
+      secret: secretObj,
+      authMethod: tokenStr ? "token" : "cookie",
       extra: b.extra
     });
     return c.json(acc);

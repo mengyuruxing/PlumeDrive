@@ -1004,10 +1004,22 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
 
   app.post("/api/accounts/cookie", async (c) => {
     const b = await c.req.json<any>();
+    const raw = String(b.cookie || "").trim();
+    // 123 支持直接粘贴纯 authorToken（JWT）
+    if (b.provider === "pan123" && raw.length > 40 && !raw.includes("=") && raw.split(".").length === 3) {
+      const acc = await facade.createAccountFromSecret({
+        provider: b.provider,
+        label: b.label,
+        secret: { token: raw.replace(/^Bearer\s+/i, "") },
+        authMethod: "token",
+        extra: b.extra,
+      });
+      return c.json(acc);
+    }
     const acc = await facade.createAccountFromSecret({
       provider: b.provider,
       label: b.label,
-      secret: { cookie: String(b.cookie || "").trim() },
+      secret: { cookie: raw },
       authMethod: "cookie",
       extra: b.extra,
     });
@@ -1038,12 +1050,16 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     } else if (typeof b.cookie === "string") {
       cookieStr = b.cookie;
     }
-    if (!cookieStr.trim()) return c.json({ error: { code: "EMPTY_COOKIE", message: "未抓取到有效 Cookie，请确认已在网页中完成登录。" } }, 400);
+    const tokenStr = typeof b.token === "string" ? b.token.trim().replace(/^Bearer\s+/i, "") : "";
+    if (!cookieStr.trim() && !tokenStr) return c.json({ error: { code: "EMPTY_COOKIE", message: "未抓取到有效 Cookie 或 Token，请确认已在网页中完成登录。" } }, 400);
+    const secretObj: Record<string, string> = {};
+    if (cookieStr.trim()) secretObj.cookie = cookieStr.trim();
+    if (tokenStr) secretObj.token = tokenStr;
     const acc = await facade.createAccountFromSecret({
       provider: b.provider,
       label: b.label,
-      secret: { cookie: cookieStr.trim() },
-      authMethod: "cookie",
+      secret: secretObj,
+      authMethod: tokenStr ? "token" : "cookie",
       extra: b.extra,
     });
     return c.json(acc);

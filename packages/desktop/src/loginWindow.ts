@@ -72,6 +72,8 @@ export interface CollectedCookies {
   presentKeys: string[];
   /** 关键键值签名（用于判定连续两次轮询是否保持不变、以及失败后是否已变化） */
   successSig: string;
+  /** 从页面 localStorage 提取到的登录 token（如 123 云盘的 authorToken，网页端放在 localStorage 而非 Cookie） */
+  token?: string;
 }
 
 interface ProviderInfo {
@@ -121,11 +123,71 @@ function resolveLoginIconPath(): string | undefined {
 /** 判断是否已具备最低限度登录 Cookie（夸克/UC 必须 __pus 和 __puus 同时在场，游客单 token 不触发） */
 function hasEnoughLoginCookies(params: LoginSessionParams, col: CollectedCookies): boolean {
   const nonEmpty = (k: string) => Boolean(col.record[k] && String(col.record[k]).trim().length >= 8);
+  // 已从 localStorage 抓到有效登录 token（如 123 authorToken）即视为具备候选登录凭证，交后端严格校验
+  if (col.token && col.token.length > 30) return true;
   if (params.provider === "quark" || params.provider === "uc") {
     return nonEmpty("__pus") && nonEmpty("__puus");
   }
+  if (params.provider === "pan123") {
+    // 123 网页登录 token 在 localStorage，不在 Cookie 中；手动完成时也允许携带 Cookie 走后端严格校验
+    return Boolean(Object.keys(col.record).length > 0);
+  }
   if (params.cookieSuccessKeys.length === 0) return Object.keys(col.record).length > 0;
   return col.hasSuccess;
+}
+
+/**
+ * 从登录窗口当前页面 localStorage 提取 123 云盘 authorToken（JWT）。
+ * 123 网页端把登录 JWT 存于 localStorage（常见键 authorToken / token），仅存 Cookie 无法获得。
+ */
+async function attachLocalStorageToken(win: BrowserWindow | null | undefined, provider: string, col: CollectedCookies): Promise<CollectedCookies> {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return col;
+  if (provider !== "pan123") return col;
+  try {
+    const token = await win.webContents.executeJavaScript(`(() => {
+      try {
+        const clean = (raw) => {
+          if (typeof raw !== 'string') return '';
+          let t = raw.trim();
+          if (t.startsWith('{') || (t.startsWith('"') && t.endsWith('"'))) {
+            try {
+              const p = JSON.parse(t);
+              if (typeof p === 'string') t = p;
+              else if (p && typeof p === 'object') t = p.authorToken || p.token || p.accessToken || '';
+            } catch (_) {}
+          }
+          t = String(t || '').trim().replace(/^Bearer\\s+/i, '').replace(/^"|"$/g, '');
+          return t;
+        };
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+        const ordered = [];
+        for (const k of ['authorToken', 'token', 'accessToken', 'access_token', 'authorization']) {
+          const v = localStorage.getItem(k); if (v) ordered.push(v);
+        }
+        for (const k of keys) {
+          if (k && /token/i.test(k) && !ordered.includes(localStorage.getItem(k) || '')) ordered.push(localStorage.getItem(k));
+        }
+        for (const raw of ordered) {
+          const t = clean(raw);
+          if (t.length > 60 && t.split('.').length === 3) return t;
+        }
+        for (const raw of ordered) {
+          const t = clean(raw);
+          if (t.length > 40 && !t.startsWith('{') && !/[\\r\\n]/.test(t)) return t;
+        }
+      } catch (_) {}
+      return '';
+    })()`, true);
+    if (typeof token === "string" && token.trim().length > 40) {
+      col.token = token.trim();
+      col.hasSuccess = true;
+      col.successSig = JSON.stringify({ t: col.token.slice(-24), base: col.successSig });
+    }
+  } catch {
+    /* 页面跳转中执行失败则忽略，下一轮再试 */
+  }
+  return col;
 }
 
 export function isHttpUrl(value: unknown): value is string {
@@ -297,7 +359,7 @@ function shorten(text: string, maxLen: number): string {
 
 async function saveCookiesToBackend(
   apiBase: string,
-  payload: { provider: string; label?: string; cookies: Record<string, string> },
+  payload: { provider: string; label?: string; cookies: Record<string, string>; token?: string },
   sessionToken?: string,
 ): Promise<{ ok: true; account: AccountInfoLite } | { ok: false; message: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
@@ -428,7 +490,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         pushStatus("正在校验并保存登录凭证…", "info");
         const res = await saveCookiesToBackend(
           params.apiBase || "",
-          { provider: params.provider, label: params.label?.trim() || undefined, cookies: col.record },
+          { provider: params.provider, label: params.label?.trim() || undefined, cookies: col.record, token: col.token },
           params.sessionToken,
         );
         if (settled) return;
@@ -460,10 +522,11 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         finishTimeout();
         return;
       }
-      if (params.cookieSuccessKeys.length === 0) return; // 纯 OAuth / Token 型：只依赖用户点击「完成并导入」
+      if (params.cookieSuccessKeys.length === 0 && params.provider !== "pan123") return; // 123 同时监听 localStorage token
       pollBusy = true;
       try {
-        const col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
+        let col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
+        col = await attachLocalStorageToken(win, params.provider, col);
         if (settled || finishing) return;
         if (!hasEnoughLoginCookies(params, col)) {
           if (prevSig !== null) {
@@ -499,6 +562,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       let col: CollectedCookies;
       try {
         col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
+        col = await attachLocalStorageToken(win, params.provider, col);
       } catch {
         pushStatus("读取 Cookie 失败，请稍后重试", "warn");
         return;
