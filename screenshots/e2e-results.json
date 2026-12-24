@@ -1,0 +1,75 @@
+{
+  "ok": true,
+  "results": [
+    {
+      "target": "概览",
+      "clicked": true,
+      "activeNav": "概览",
+      "title": "把网盘，交给一句话。",
+      "toolCards": 0,
+      "glassCards": 8
+    },
+    {
+      "target": "极速解析",
+      "clicked": true,
+      "activeNav": "极速解析",
+      "title": "粘贴链接，剩下的交给云羽。",
+      "toolCards": 0,
+      "glassCards": 4
+    },
+    {
+      "target": "网盘文件",
+      "clicked": true,
+      "activeNav": "网盘文件",
+      "title": "网盘文件",
+      "toolCards": 0,
+      "glassCards": 2
+    },
+    {
+      "target": "账号中心",
+      "clicked": true,
+      "activeNav": "账号中心",
+      "title": "我的网盘账号",
+      "toolCards": 0,
+      "glassCards": 3
+    },
+    {
+      "target": "批量转存与任务",
+      "clicked": true,
+      "activeNav": "批量转存与任务",
+      "title": "批量转存与自动化任务",
+      "toolCards": 0,
+      "glassCards": 3
+    },
+    {
+      "target": "下载管理",
+      "clicked": true,
+      "activeNav": "下载管理",
+      "title": "下载管理",
+      "toolCards": 0,
+      "glassCards": 6
+    },
+    {
+      "target": "AI · MCP 接入",
+      "clicked": true,
+      "activeNav": "AI · MCP 接入",
+      "title": "AI · MCP 控制中心",
+      "toolCards": 14,
+      "glassCards": 6
+    },
+    {
+      "target": "扩展与设置",
+      "clicked": true,
+      "activeNav": "扩展与设置",
+      "title": "扩展与设置",
+      "toolCards": 0,
+      "glassCards": 5
+    }
+  ],
+  "openModal": "添加网盘账号",
+  "modalState": {
+    "open": true,
+    "preview": "添加网盘账号 | 按界面指引跳转登录，凭证仅在本机以 AES-256-GCM 加密保存，绝不上传 | 夸克 | 百度 | 123 | 123云盘 | 115 | 115 | 迅雷 | UC | UC | 139 | 139云盘 | 蓝奏 | 蓝奏优享 | 光鸭 | OpenList | WebDAV | 夸克网盘 | 支持分享链接解析、批量转存到自己网盘、多线程下载到本机；小文件支持免登录游客解析下载 | Cookie | quark.cn | 官方页面登录 | 夸克官方对非会员下载有限速，且直接分享下载有大小限制；本适配器在登录状态下会自动尝试转存临时目录取链（不会破解会员限速）。 | 按这"
+  },
+  "consoleErrors": []
+}

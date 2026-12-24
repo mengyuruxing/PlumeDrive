@@ -1,0 +1,855 @@
+import { createCipheriv } from "node:crypto";
+import type { DownloadLinkInfo, ProviderMeta, RemoteFile } from "../types.js";
+import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./base.js";
+
+const WEB_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const DOWN_IP_COOKIE = "down_ip=1";
+const ACW_COOKIE = "acw_sc__v2";
+const ACW_POS = [
+  15, 35, 29, 24, 33, 16, 1, 38, 10, 9, 19, 31, 40, 27, 22, 23, 25, 13, 6, 11,
+  39, 18, 20, 8, 14, 21, 32, 26, 2, 30, 7, 4, 17, 5, 3, 28, 34, 37, 12, 36,
+];
+const ACW_MASK = "3000176000856006061501533003690027800375";
+
+function acwScV2(arg1: string): string {
+  const q = new Array<string>(40).fill("0");
+  for (let x = 0; x < arg1.length; x++) {
+    const z = ACW_POS.indexOf(x + 1);
+    if (z >= 0) q[z] = arg1[x];
+  }
+  const u = q.join("");
+  let out = "";
+  for (let i = 0; i + 2 <= u.length && i + 2 <= ACW_MASK.length; i += 2) {
+    out += (parseInt(u.slice(i, i + 2), 16) ^ parseInt(ACW_MASK.slice(i, i + 2), 16))
+      .toString(16)
+      .padStart(2, "0");
+  }
+  return out;
+}
+
+function challengeCookie(html: string): string | null {
+  const m = html.match(/\barg1\s*=\s*'([0-9A-Fa-f]{40})'/);
+  return m ? acwScV2(m[1]) : null;
+}
+
+function isLanzouHost(host: string): boolean {
+  if (/ilanzou\./i.test(host)) return false;
+  return /^(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn)$/i.test(host);
+}
+
+function parseSize(text?: string): number {
+  if (!text) return 0;
+  const m = String(text).trim().match(/([\d.]+)\s*([KMGT]?)/i);
+  if (!m) return 0;
+  const factor = { "": 1, K: 1024, M: 1048576, G: 1073741824, T: 1099511627776 }[m[2].toUpperCase() as ""] ?? 1;
+  return Math.round(parseFloat(m[1]) * factor) || 0;
+}
+
+function jsVar(html: string, name: string): string | undefined {
+  return html.match(new RegExp(`(?:(?:var|let|const)\\s+)?${name}\\s*=\\s*['"]([^'"]*)['"]`))?.[1];
+}
+
+function jsVarRaw(html: string, name: string): string | undefined {
+  return html.match(new RegExp(`(?:var|let|const)\\s+${name}\\s*=\\s*([^;,\\n\\r]+)`))?.[1]
+    ?.trim().replace(/^['"]|['"]$/g, "");
+}
+
+function inputVal(html: string, name: string): string | undefined {
+  return (
+    html.match(new RegExp(`<input[^>]*name=["']${name}["'][^>]*value=["']([^"']*)["']`))?.[1] ||
+    html.match(new RegExp(`<input[^>]*value=["']([^"']*)["'][^>]*name=["']${name}["']`))?.[1]
+  );
+}
+
+function extractTitle(html: string): string {
+  const t = html.match(/<title>([^<]*)<\/title>/i)?.[1];
+  if (t) {
+    const clean = t.replace(/ - 蓝奏云/g, "").replace(/蓝奏云/g, "").trim();
+    if (clean && !clean.includes("密码")) return clean;
+  }
+  return (
+    html.match(/class=["']n["']>([^<]+)</)?.[1]?.trim() ||
+    html.match(/var\s+filename\s*=\s*['"]([^'"]+)['"]/)?.[1] ||
+    ""
+  );
+}
+
+function absolutize(base: string, target: string): string {
+  try { return new URL(target, base).toString(); } catch { return target; }
+}
+
+function hostOrigin(u: string): string {
+  try { const x = new URL(u); return `${x.protocol}//${x.host}`; } catch { return ""; }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pickPwd(input: string, pwd?: string): string {
+  if (pwd?.trim()) return pwd.trim();
+  const m =
+    input.match(/[?&](?:pwd|pass|passcode|password)=([A-Za-z0-9]+)/i) ||
+    input.match(/(?:提取码|访问码|密码)\s*[：:]\s*([A-Za-z0-9]{4,8})/);
+  return m?.[1] || "";
+}
+
+function normalizeShareUrl(input: string): string {
+  const m = input.trim().match(/https?:\/\/[^\s"'<>]+/i);
+  const raw = (m ? m[0] : input.trim()).replace(/[。，,；;)\]]+$/, "");
+  const u = new URL(raw);
+  if (u.protocol === "http:") u.protocol = "https:";
+  return u.toString().split("#")[0].replace(/\/+$/, "");
+}
+
+interface FolderParams { lx: string; fid: string; t: string; k: string }
+interface SharePage {
+  shareUrl: string;
+  baseUrl: string;
+  title: string;
+  isFolder: boolean;
+  needsPwd: boolean;
+  iframeUrl?: string;
+  fileId?: string;
+  folderParams?: FolderParams;
+  html: string;
+}
+
+export class LanzouAdapter implements NetdiskAdapter {
+  readonly meta: ProviderMeta = {
+    id: "lanzou",
+    name: "蓝奏云",
+    shortName: "蓝奏",
+    color: "#38bdf8",
+    gradient: ["#38bdf8", "#2563eb"],
+    domain: "lanzou.com",
+    loginUrl: "https://pc.woozooo.com/",
+    cookieDomains: [".lanzou.com", ".woozooo.com", ".lanzoui.com", ".lanzoux.com"],
+    cookieSuccessKeys: ["phpdisk_info", "ylogin"],
+    authMethods: ["none", "cookie"],
+    supportsQr: false,
+    capabilities: {
+      parseShare: true,
+      saveShare: false,
+      listOwnFiles: false,
+      getDownloadLink: true,
+      directLocalDownload: true,
+      offlineDownload: false,
+      search: false,
+    },
+    description: "蓝奏云公开分享免登录解析与直链获取（支持单文件与文件夹分页）",
+    tips: [
+      "免登录使用：直接粘贴 lanzou 系列域名的 /b/ 或 /i/ 分享链接，无需添加账号。",
+      "带提取码的分享可附 ?pwd=xxxx，或直接在提取码输入框填写。",
+      "若遇到蓝奏人机校验限制，请稍后重试或更换网络后重新解析。",
+    ],
+  };
+
+  private jar = new Map<string, Map<string, string>>();
+
+  private jarCookie(host: string, extra?: string): string {
+    const map = this.jar.get(host);
+    const base = map ? Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join("; ") : "";
+    return [base, extra].filter(Boolean).join("; ");
+  }
+
+  private absorb(host: string, setCookie?: string): void {
+    if (!setCookie) return;
+    const names = [ACW_COOKIE, "down_ip", "PHPSESSID", "acw_tc", "uag", "pgv_pvid"];
+    for (const n of names) {
+      const m = setCookie.match(new RegExp(`(?:^|;\\s*)${n}=([^;]*)`));
+      if (m) {
+        if (!this.jar.has(host)) this.jar.set(host, new Map());
+        this.jar.get(host)!.set(n, m[1]);
+      }
+    }
+  }
+
+  private async req(
+    ctx: AdapterContext,
+    url: string,
+    opts: { method?: string; fields?: Record<string, string>; referer?: string; origin?: string; xhr?: boolean; extraCookie?: string } = {},
+  ): Promise<{ text: string; url: string; status: number; headers: Record<string, string> }> {
+    let current = url;
+    const challenged = new Map<string, number>();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const u = new URL(current);
+      const headers: Record<string, string> = {
+        "User-Agent": WEB_UA,
+        Referer: opts.referer || current,
+        Accept: opts.xhr ? "application/json, text/javascript, */*; q=0.01" : "text/html,application/xhtml+xml,*/*;q=0.8",
+      };
+      let body: URLSearchParams | undefined;
+      if (opts.fields) {
+        body = new URLSearchParams(opts.fields);
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+      }
+      if (opts.xhr) {
+        headers["X-Requested-With"] = "XMLHttpRequest";
+        if (opts.origin) headers["Origin"] = opts.origin;
+      }
+      const ck = this.jarCookie(u.host, opts.extraCookie);
+      if (ck) headers["Cookie"] = ck;
+      const res = await ctx.http.request<string>(current, {
+        method: opts.method || (body ? "POST" : "GET"),
+        headers,
+        body,
+        responseType: "text",
+        timeoutMs: 25000,
+      });
+      const finalHost = hostOrigin(res.url || current).replace(/^https?:\/\//, "");
+      this.absorb(u.host, res.headers["set-cookie"]);
+      if (finalHost && finalHost !== u.host) this.absorb(finalHost, res.headers["set-cookie"]);
+      const text = typeof res.data === "string" ? res.data : String(res.data ?? "");
+      const acw = challengeCookie(text);
+      if (acw) {
+        const n = (challenged.get(u.host) || 0) + 1;
+        challenged.set(u.host, n);
+        if (n > 2) throw new AdapterError("LANZOU_CHALLENGE", "蓝奏云触发人机安全验证，请稍后再试或更换网络。");
+        if (!this.jar.has(u.host)) this.jar.set(u.host, new Map());
+        this.jar.get(u.host)!.set(ACW_COOKIE, acw);
+        current = res.url || current;
+        continue;
+      }
+      return { text, url: res.url || current, status: res.status, headers: res.headers };
+    }
+    throw new AdapterError("LANZOU_REDIRECT", "蓝奏云页面跳转次数过多，请稍后重试。");
+  }
+
+  private async formJson(ctx: AdapterContext, url: string, fields: Record<string, string>, referer: string, origin: string): Promise<any> {
+    const r = await this.req(ctx, url, { fields, referer, origin, xhr: true });
+    try {
+      return JSON.parse(r.text);
+    } catch {
+      if (r.text.trimStart().startsWith("<")) {
+        throw new AdapterError("LANZOU_VERIFY_PAGE", "蓝奏云返回了验证页面，请稍后重试或重新解析。");
+      }
+      throw new AdapterError("LANZOU_BAD_JSON", "蓝奏云解析接口响应异常，请稍后重试。");
+    }
+  }
+
+  async validateAccount(ctx: AdapterContext) {
+    const cookie = ctx.account?.secret.cookie?.trim();
+    if (!cookie) return { ok: true, nickname: "蓝奏云（免登录解析）" };
+    try {
+      const res = await ctx.http.request<string>("https://pc.woozooo.com/mydisk.php?item=files&action=index", {
+        headers: { "User-Agent": WEB_UA, Referer: "https://pc.woozooo.com/mydisk.php", Cookie: cookie },
+        responseType: "text",
+        timeoutMs: 15000,
+      });
+      const html = typeof res.data === "string" ? res.data : "";
+      const ok = /uid['"]?\s*[=:]\s*['"]?\d{1,20}/.test(html) && /vei['"]?\s*[=:]\s*['"]?[A-Za-z0-9_\-+/=]{1,256}/.test(html);
+      return ok ? { ok: true, nickname: "蓝奏云用户" } : { ok: false, message: "蓝奏云 Cookie 已失效，请重新登录。" };
+    } catch {
+      return { ok: false, message: "蓝奏云登录态校验失败。" };
+    }
+  }
+
+  private parsePage(html: string, finalUrl: string): SharePage {
+    const u = new URL(finalUrl);
+    const origin = `${u.protocol}//${u.host}`;
+    const title = extractTitle(html) || "蓝奏云分享";
+    const needsPwd = html.includes("请输入密码") || html.includes('id="pwbox"') || html.includes("input_password") || html.includes("密码不正确");
+    const isFolder = html.includes("filemoreajax") || html.includes('class="filemore"') || html.includes("file_more");
+    const rawIframe = html.match(/<iframe[^>]+src=["']([^"']+)["']/i)?.[1];
+    const iframeUrl = rawIframe ? absolutize(finalUrl, rawIframe) : undefined;
+    const fileId =
+      html.match(/(?:ajaxm|ajaxfile)\.php\?file=(\d+)/)?.[1] ||
+      (iframeUrl ? iframeUrl.match(/file=(\d+)/)?.[1] : undefined) ||
+      html.match(/name=["']file["']\s+value=["'](\d+)["']/)?.[1];
+    let folderParams: FolderParams | undefined;
+    if (isFolder) {
+      const lx = jsVar(html, "lx");
+      const fid = jsVar(html, "fid") || u.pathname.split("/").filter(Boolean).pop() || "";
+      const t = jsVar(html, "t");
+      const k = jsVar(html, "k");
+      if (lx && t && k) folderParams = { lx, fid, t, k };
+    }
+    return { shareUrl: finalUrl, baseUrl: origin, title, isFolder, needsPwd, iframeUrl, fileId, folderParams, html };
+  }
+
+  private async listFolder(ctx: AdapterContext, page: SharePage, pwd: string, paramsOverride?: FolderParams): Promise<RemoteFile[]> {
+    const params = paramsOverride || page.folderParams;
+    if (!params) throw new AdapterError("LANZOU_FOLDER_PARAMS", "蓝奏云分享分页参数解析失败，请重新解析分享。");
+    const out: RemoteFile[] = [];
+    const seen = new Set<string>();
+    for (let pg = 1; pg <= 200; pg++) {
+      let body: any = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        body = await this.formJson(
+          ctx,
+          `${page.baseUrl}/filemoreajax.php`,
+          { lx: params.lx, fid: params.fid, t: params.t, k: params.k, pwd, pg: String(pg) },
+          page.shareUrl,
+          page.baseUrl,
+        );
+        if (Number(body?.zt) === 4 && attempt < 2) {
+          await sleep(350);
+          continue;
+        }
+        break;
+      }
+      const zt = Number(body?.zt ?? 0);
+      if (zt === 2) break;
+      if (zt === 3) throw new AdapterError("SHARE_PWD_INVALID", "蓝奏云提取码错误，请检查后重新解析。");
+      if (zt !== 1) throw new AdapterError("LANZOU_LIST_FAILED", `蓝奏云文件夹列表获取失败（${String(body?.info || body?.msg || `状态 ${zt}`)}）。`);
+      const arr: any[] = Array.isArray(body.text) ? body.text : [];
+      if (!arr.length) break;
+      let added = 0;
+      for (const it of arr) {
+        const rawId = String(it.id || it.folder_id || "");
+        if (!rawId) continue;
+        const isDir = Boolean(it.isFolder || it.folder === true || Number(it.type) === 2 || Number(it.isdir) === 1);
+        const key = `${isDir ? "d" : "f"}:${rawId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added++;
+        const fid = isDir ? String(it.folder_id || rawId) : rawId;
+        out.push({
+          id: key,
+          name: String(it.name_all || it.name || it.folder_name || "未命名").trim(),
+          isDir,
+          size: isDir ? 0 : parseSize(it.size),
+          provider: "lanzou",
+          meta: {
+            fileId: fid,
+            kind: isDir ? "lanzou-subfolder" : "lanzou-file",
+            lx: isDir && it.lx ? String(it.lx) : undefined,
+            t: isDir && it.t ? String(it.t) : undefined,
+            k: isDir && it.k ? String(it.k) : undefined,
+          },
+        });
+      }
+      if (added === 0) break;
+    }
+    return out;
+  }
+
+  async parseShare(ctx: AdapterContext, url: string, pwd?: string) {
+    let normalized: string;
+    try { normalized = normalizeShareUrl(url); } catch {
+      throw new AdapterError("INVALID_URL", "蓝奏云分享链接格式不正确，请检查链接。");
+    }
+    const u = new URL(normalized);
+    if (!isLanzouHost(u.hostname)) {
+      throw new AdapterError("INVALID_URL", "该域名不属于蓝奏云（请勿与蓝奏优享 ilanzou 混淆）。");
+    }
+    const pass = pickPwd(url, pwd);
+    const fetched = await this.req(ctx, normalized);
+    const html = fetched.text;
+    if (html.includes("文件已取消") || html.includes("分享已取消") || html.includes("文件不存在")) {
+      throw new AdapterError("SHARE_NOT_FOUND", "蓝奏云文件已取消分享或不存在。");
+    }
+    if (html.includes("请求过于频繁") || html.includes("稍后再试")) {
+      throw new AdapterError("RATE_LIMITED", "蓝奏云请求过于频繁，请稍后再试。");
+    }
+    const finalUrl = fetched.url.split("#")[0].replace(/\/+$/, "") || normalized;
+    const page = this.parsePage(html, finalUrl);
+    if (page.needsPwd && !pass && page.isFolder) {
+      // 文件夹可能需密码换取列表，下面请求时会明确报 3；提前给出清晰提示
+    }
+    if (page.isFolder && !page.folderParams) {
+      throw new AdapterError("LANZOU_FOLDER_PARAMS", "蓝奏云文件夹分页参数缺失，请确认提取码是否正确。");
+    }
+    const files: RemoteFile[] = page.isFolder
+      ? await this.listFolder(ctx, page, pass)
+      : [{
+          id: page.fileId || u.pathname.split("/").pop() || "file",
+          name: page.title,
+          isDir: false,
+          size: parseSize(html.match(/(?:文件大小|大小)\s*[:：]\s*([\d.]+\s*[KMGT]?(?:i?B)?)/i)?.[1]),
+          provider: "lanzou",
+          meta: { kind: "lanzou-file", fileId: page.fileId, pageUrl: page.shareUrl },
+        }];
+    return {
+      context: {
+        provider: "lanzou",
+        shareKey: page.shareUrl,
+        pwd: pass || undefined,
+        raw: { page, baseUrl: page.baseUrl },
+      },
+      title: page.title,
+      files,
+    };
+  }
+
+  async listShareChildren(ctx: AdapterContext, context: { shareKey: string; pwd?: string; raw: Record<string, unknown> }, folderId?: string): Promise<RemoteFile[]> {
+    const page = context.raw?.page as SharePage | undefined;
+    const pass = context.pwd || "";
+    if (!page) throw new AdapterError("PARSE_NOT_FOUND", "蓝奏云分享会话已失效，请重新解析。");
+    if (!page.isFolder) return [];
+    if (!folderId || folderId === "__root__" || folderId === "root") return this.listFolder(ctx, page, pass);
+    const rawFid = folderId.replace(/^[df]:/, "");
+    const base = page.folderParams!;
+    const override: FolderParams = {
+      lx: "2",
+      fid: rawFid,
+      t: base.t,
+      k: base.k,
+    };
+    try {
+      return await this.listFolder(ctx, page, pass, override);
+    } catch {
+      return [];
+    }
+  }
+
+  private resolveAjaxUrl(html: string, origin: string, fileId: string, withPwd: boolean): string {
+    const candidate =
+      (jsVar(html, "domain1")?.includes("/ajax") ? jsVar(html, "domain1") : undefined) ||
+      (jsVar(html, "domain2")?.includes("/ajax") ? jsVar(html, "domain2") : undefined) ||
+      html.match(/https?:\/\/[^'"\s]+\/(?:ajaxm|ajaxfile)\.php\?file=[^\s'"]+/)?.[0];
+    if (candidate) return candidate;
+    return `${origin}/${withPwd ? "ajaxfile.php" : "ajaxm.php"}?file=${encodeURIComponent(fileId)}`;
+  }
+
+  private async submitVerify(ctx: AdapterContext, nodeUrl: string, html: string): Promise<string | null> {
+    const u = new URL(nodeUrl);
+    const origin = `${u.protocol}//${u.host}`;
+    const blocks = Array.from(html.matchAll(/data\s*:\s*\{([\s\S]*?)\}\s*(?:,|\))/g)).map((m) => m[1]);
+    const block = blocks.find((b) => /['"]?file['"]?\s*:/.test(b)) || "";
+    const file =
+      block.match(/['"]?file['"]?\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
+      inputVal(html, "file");
+    const sign =
+      block.match(/['"]?sign['"]?\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
+      jsVar(html, "sign") ||
+      inputVal(html, "sign");
+    if (!file || !sign) return null;
+    await sleep(2000);
+    const json = await this.formJson(
+      ctx,
+      `${origin}/ajax.php`,
+      { file, el: "2", sign },
+      nodeUrl,
+      origin,
+    );
+    if (Number(json?.zt) !== 1 || !json?.url || json.url === "?SignError") return null;
+    return absolutize(origin, String(json.url));
+  }
+
+  private downloadHeaders(url: string, shareOrigin: string): Record<string, string> {
+    const u = new URL(url);
+    const jarCk = this.jarCookie(u.host);
+    const cookies = [DOWN_IP_COOKIE, jarCk].filter(Boolean).join("; ");
+    const headers: Record<string, string> = {
+      "User-Agent": WEB_UA,
+      Referer: `${u.protocol}//${u.host}/` || `${shareOrigin}/`,
+    };
+    headers.Cookie = cookies;
+    return headers;
+  }
+
+  private async probeAndVerify(ctx: AdapterContext, startUrl: string, shareOrigin: string): Promise<{ url: string; size?: number }> {
+    let url = startUrl;
+    const verifiedHosts = new Set<string>();
+    const challenged = new Set<string>();
+    for (let step = 0; step < 10; step++) {
+      const u = new URL(url);
+      const headers = this.downloadHeaders(url, shareOrigin);
+      const head = await ctx.http.request<string>(url, { method: "HEAD", headers, responseType: "text", timeoutMs: 20000 }).catch(() => null);
+      const hct = (head?.headers["content-type"] || "").toLowerCase();
+      if (head && (head.status === 200 || head.status === 206) && !hct.includes("text/html")) {
+        const cr = head.headers["content-range"];
+        const size = cr ? Number(cr.split("/").pop()) || undefined : Number(head.headers["content-length"]) || undefined;
+        return { url: head.url || url, size };
+      }
+      const get = await ctx.http.request<string>(url, {
+        method: "GET",
+        headers: { ...headers, Range: "bytes=0-0" },
+        responseType: "text",
+        timeoutMs: 20000,
+      });
+      const finalUrl = get.url || url;
+      const gct = (get.headers["content-type"] || "").toLowerCase();
+      const text = typeof get.data === "string" ? get.data : "";
+      const acw = challengeCookie(text);
+      if (acw) {
+        const host = new URL(finalUrl).host;
+        if (challenged.has(host)) throw new AdapterError("LANZOU_CHALLENGE", "蓝奏下载节点安全验证未通过，请稍后重试。");
+        challenged.add(host);
+        if (!this.jar.has(host)) this.jar.set(host, new Map());
+        this.jar.get(host)!.set(ACW_COOKIE, acw);
+        url = finalUrl;
+        continue;
+      }
+      if (text.includes("验证并下载") || (gct.includes("text/html") && text.includes("ajax.php"))) {
+        const host = new URL(finalUrl).host;
+        if (verifiedHosts.has(host)) throw new AdapterError("LANZOU_VERIFY_PAGE", "蓝奏下载节点需要进一步验证，请稍后再试。");
+        verifiedHosts.add(host);
+        const verified = await this.submitVerify(ctx, finalUrl, text);
+        if (verified) {
+          url = verified;
+          continue;
+        }
+        throw new AdapterError("LANZOU_VERIFY_PAGE", "蓝奏下载验证未通过，请在官网完成验证后重试。");
+      }
+      if (get.status === 403 || get.status === 404 || get.status === 410) {
+        throw new AdapterError("LINK_EXPIRED", "蓝奏云下载链接已失效，请重新解析分享链接。");
+      }
+      if (get.status === 429) throw new AdapterError("RATE_LIMITED", "蓝奏云下载请求过于频繁，请稍后重试。");
+      const cr = get.headers["content-range"];
+      const size = cr ? Number(cr.split("/").pop()) || undefined : undefined;
+      return { url: finalUrl, size };
+    }
+    throw new AdapterError("LANZOU_PROBE_FAILED", "蓝奏云下载地址探测失败，请稍后重试。");
+  }
+
+  private async resolveOneLink(ctx: AdapterContext, page: SharePage, item: RemoteFile, pwd: string): Promise<DownloadLinkInfo> {
+    const metaFileId = String(item.meta?.fileId || item.id.replace(/^f:/, ""));
+    const candidates: string[] = [];
+    if (typeof item.meta?.pageUrl === "string") candidates.push(item.meta.pageUrl);
+    if (page.isFolder) {
+      candidates.push(`${page.baseUrl}/b/${metaFileId}`, `${page.baseUrl}/i/${metaFileId}`);
+    } else {
+      candidates.push(page.shareUrl);
+    }
+    let lastErr: AdapterError | undefined;
+    for (const cand of Array.from(new Set(candidates))) {
+      try {
+        const f = await this.req(ctx, cand, { referer: page.baseUrl });
+        const p = this.parsePage(f.text, f.url);
+        let html = f.text;
+        if (p.iframeUrl) {
+          const ih = hostOrigin(p.iframeUrl);
+          if (ih && isLanzouHost(new URL(ih).hostname)) {
+            const ir = await this.req(ctx, p.iframeUrl, { referer: p.shareUrl });
+            html = ir.text;
+          }
+        }
+        const ajaxFileId =
+          html.match(/(?:ajaxm|ajaxfile)\.php\?file=([A-Za-z0-9]+)/)?.[1] ||
+          inputVal(html, "file") ||
+          p.fileId ||
+          metaFileId;
+        const sign = jsVar(html, "wp_sign") || jsVar(html, "sign") || inputVal(html, "sign");
+        if (!sign || !ajaxFileId) throw new AdapterError("LANZOU_NO_SIGN", "蓝奏分享页缺少下载签名参数，请重新解析。");
+        const withPwd = Boolean(pwd);
+        const ajaxUrl = this.resolveAjaxUrl(html, page.baseUrl, ajaxFileId, withPwd);
+        const fields: Record<string, string> = { action: "downprocess", sign };
+        if (withPwd) {
+          fields.p = pwd;
+          fields.kd = "1";
+        } else {
+          const key = jsVar(html, "ajaxdata") || jsVar(html, "websignkey") || inputVal(html, "websignkey") || "";
+          fields.signs = jsVar(html, "signs") || key;
+          fields.websignkey = key;
+          fields.websign = jsVar(html, "websign") || "";
+          fields.kd = jsVarRaw(html, "kdns") || "1";
+          fields.ves = "1";
+        }
+        const ajax = await this.formJson(ctx, ajaxUrl, fields, page.shareUrl, page.baseUrl);
+        if (Number(ajax?.zt) !== 1) {
+          const inf = String(ajax?.inf || "获取下载参数失败");
+          if (inf.includes("密码") || inf.includes("提取码")) {
+            throw new AdapterError("SHARE_PWD_INVALID", "蓝奏云提取码错误或缺失，请检查后重新解析。");
+          }
+          if (/不存在|取消|过期|删除/.test(inf)) throw new AdapterError("SHARE_NOT_FOUND", "蓝奏云文件已取消分享或已删除。");
+          throw new AdapterError("LANZOU_DOWNPROCESS", `蓝奏云取链失败：${inf}`);
+        }
+        const dom = String(ajax.dom || "");
+        const rel = String(ajax.url || "");
+        if (!dom || !rel) throw new AdapterError("LANZOU_NO_DOM", "蓝奏云未返回有效下载节点。");
+        let jump: string;
+        if (/^https?:\/\//i.test(rel)) jump = rel;
+        else jump = `${hostOrigin(dom)}${rel.startsWith("/") ? rel : `/file/${rel}`}`;
+        const { url: finalUrl, size } = await this.probeAndVerify(ctx, jump, page.baseUrl);
+        const jarCk = this.jarCookie(new URL(finalUrl).host);
+        const cookie = [DOWN_IP_COOKIE, jarCk].filter(Boolean).join("; ");
+        const linkHeaders: Record<string, string> = {
+          "User-Agent": WEB_UA,
+          Referer: `${hostOrigin(finalUrl)}/`,
+        };
+        linkHeaders.Cookie = cookie;
+        return {
+          url: finalUrl,
+          fileName: item.name || String(ajax.inf || "蓝奏云文件"),
+          size: size || item.size || undefined,
+          canRange: true,
+          headers: linkHeaders,
+        };
+      } catch (e) {
+        lastErr = e instanceof AdapterError ? e : new AdapterError("LANZOU_LINK_ERROR", "蓝奏云直链解析失败，请稍后重试。");
+        if (lastErr.code === "SHARE_PWD_INVALID" || lastErr.code === "SHARE_NOT_FOUND") throw lastErr;
+      }
+    }
+    throw lastErr || new AdapterError("LANZOU_LINK_ERROR", "蓝奏云未能解析出可用直链，请重新解析分享。");
+  }
+
+  async getShareDownloadLinks(ctx: AdapterContext, context: { shareKey: string; pwd?: string; raw: Record<string, unknown> }, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
+    const page = context.raw?.page as SharePage | undefined;
+    if (!page) throw new AdapterError("PARSE_NOT_FOUND", "蓝奏云分享会话已失效，请重新解析。");
+    const pwd = context.pwd || "";
+    const out: DownloadLinkInfo[] = [];
+    for (const item of items) {
+      if (item.isDir) continue;
+      out.push(await this.resolveOneLink(ctx, page, item, pwd));
+    }
+    return out;
+  }
+}
+
+const IL = {
+  API_BASE: "https://apis.ilanzou.com",
+  SHARE_API_BASE: "https://apix.ilanzou.com",
+  WEB_SITE: "https://www.ilanzou.com",
+  DEV_TYPE: "6",
+  DEV_MODEL: "chrome",
+  SHARE_DEV_MODEL: "Chrome",
+  DEV_VERSION: "125",
+  PAGE_SIZE: 60,
+  AES_KEY: "lanZouY-disk-app",
+};
+
+function ilAesHex(plain: string): string {
+  const c = createCipheriv("aes-128-ecb", Buffer.from(IL.AES_KEY, "utf8"), null);
+  return Buffer.concat([c.update(plain, "utf8"), c.final()]).toString("hex");
+}
+
+function ilEncode(v: string): string {
+  return encodeURIComponent(v).replace(/%3A/gi, ":");
+}
+
+export class ILanzouAdapter implements NetdiskAdapter {
+  readonly meta: ProviderMeta = {
+    id: "ilanzou",
+    name: "蓝奏云优享",
+    shortName: "蓝奏优享",
+    color: "#60a5fa",
+    gradient: ["#60a5fa", "#4f46e5"],
+    domain: "ilanzou.com",
+    loginUrl: "https://www.ilanzou.com/",
+    cookieDomains: [".ilanzou.com"],
+    cookieSuccessKeys: ["appToken", "app_token"],
+    authMethods: ["none", "token"],
+    supportsQr: false,
+    capabilities: {
+      parseShare: true,
+      saveShare: false,
+      listOwnFiles: false,
+      getDownloadLink: true,
+      directLocalDownload: true,
+      offlineDownload: false,
+      search: false,
+    },
+    description: "蓝奏云优享版公开分享免登录解析与直链下载",
+    tips: [
+      "免登录解析：直接粘贴 ilanzou.com/s/xxxx 格式的分享链接。",
+      "分享接口按页拉取文件与子文件夹，进入文件夹可继续浏览。",
+      "若分享开启下载权限限制，直链获取可能失败，请在网页确认权限。",
+    ],
+  };
+
+  private cachedUuid?: string;
+
+  private headers(json = false): Record<string, string> {
+    const h: Record<string, string> = {
+      "User-Agent": WEB_UA,
+      Origin: IL.WEB_SITE,
+      Referer: `${IL.WEB_SITE}/`,
+      Accept: "application/json, text/plain, */*",
+      "Accept-Language": "zh-CN,zh;q=0.9",
+      "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+      "sec-ch-ua-mobile": "?0",
+      "sec-ch-ua-platform": '"Windows"',
+      "sec-fetch-dest": "empty",
+      "sec-fetch-mode": "cors",
+      "sec-fetch-site": "same-site",
+    };
+    if (json) h["Content-Type"] = "application/json; charset=utf-8";
+    return h;
+  }
+
+  private buildQuery(pairs: Array<[string, string]>): string {
+    return pairs.map(([k, v]) => `${k}=${ilEncode(v)}`).join("&");
+  }
+
+  private async getUuid(ctx: AdapterContext): Promise<string> {
+    if (this.cachedUuid) return this.cachedUuid;
+    const ts = ilAesHex(String(Date.now()));
+    const q = this.buildQuery([
+      ["uuid", ""], ["devType", IL.DEV_TYPE], ["devCode", ""], ["devModel", IL.DEV_MODEL],
+      ["devVersion", IL.DEV_VERSION], ["appVersion", ""], ["timestamp", ts], ["extra", "2"],
+    ]);
+    const r = await ctx.http.request<any>(`${IL.API_BASE}/unproved/getUuid?${q}`, {
+      headers: this.headers(false), responseType: "json", timeoutMs: 15000,
+    });
+    const uuid = String(r.data?.uuid || "");
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(uuid)) {
+      throw new AdapterError("ILANZOU_UUID", "蓝奏优享未返回有效设备标识，请稍后重试。");
+    }
+    this.cachedUuid = uuid;
+    return uuid;
+  }
+
+  private async shareList(ctx: AdapterContext, shareId: string, folderId: string | undefined, uuid: string): Promise<RemoteFile[]> {
+    const all: RemoteFile[] = [];
+    const seen = new Set<string>();
+    for (let page = 1; page <= 1000; page++) {
+      const pairs: Array<[string, string]> = [
+        ["uuid", uuid], ["devType", IL.DEV_TYPE], ["devCode", uuid], ["devModel", IL.SHARE_DEV_MODEL],
+        ["devVersion", IL.DEV_VERSION], ["appVersion", ""], ["timestamp", ilAesHex(String(Date.now()))],
+        ["extra", "2"], ["shareId", shareId],
+      ];
+      if (folderId) pairs.push(["folderId", folderId]);
+      pairs.push(["offset", String(page)], ["limit", String(IL.PAGE_SIZE)]);
+      const url = `${IL.SHARE_API_BASE}/unproved/share/list?${this.buildQuery(pairs)}`;
+      let data: any = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const r = await ctx.http.request<any>(url, { headers: this.headers(false), responseType: "json", timeoutMs: 20000 });
+        data = r.data;
+        if (r.status === 409 && typeof data === "string") continue;
+        break;
+      }
+      if (!data || typeof data !== "object" || Number(data.code) !== 200) {
+        throw new AdapterError("ILANZOU_LIST_FAILED", `蓝奏优享分享列表获取失败：${data?.msg || "分享不存在或链接无效"}`);
+      }
+      const list: any[] = Array.isArray(data.list) ? data.list : [];
+      if (!list.length) break;
+      let added = 0;
+      for (const it of list) {
+        if (Number(it.fileType || 0) === 2) {
+          const fid = String(it.folderId ?? "");
+          if (!fid || fid === "0" || seen.has(`d:${fid}`)) continue;
+          seen.add(`d:${fid}`);
+          added++;
+          all.push({
+            id: `d:${fid}`,
+            name: String(it.folderName || "未命名文件夹"),
+            isDir: true,
+            size: 0,
+            provider: "ilanzou",
+            meta: { folderId: fid },
+          });
+        } else {
+          const fid = String(it.fileId ?? "");
+          if (!fid || fid === "0" || seen.has(`f:${fid}`)) continue;
+          seen.add(`f:${fid}`);
+          added++;
+          all.push({
+            id: `f:${fid}`,
+            name: String(it.fileName || "未命名文件"),
+            isDir: false,
+            size: Number(it.fileSize || 0) * 1024,
+            provider: "ilanzou",
+            meta: { fileId: fid },
+          });
+        }
+      }
+      const totalPage = Number(data.totalPage || 0);
+      if (added === 0) break;
+      if (totalPage > 0 && page >= totalPage) break;
+      if (totalPage <= 0 && list.length < IL.PAGE_SIZE) break;
+    }
+    return all;
+  }
+
+  async validateAccount(ctx: AdapterContext) {
+    const token = ctx.account?.secret.accessToken?.trim() || ctx.account?.secret.token?.trim() || ctx.account?.secret.cookie?.trim();
+    if (!token) return { ok: true, nickname: "蓝奏优享（免登录解析）" };
+    try {
+      const uuid = await this.getUuid(ctx);
+      const q = this.buildQuery([
+        ["uuid", uuid], ["devType", IL.DEV_TYPE], ["devCode", uuid], ["devModel", IL.DEV_MODEL],
+        ["devVersion", IL.DEV_VERSION], ["appVersion", ""], ["timestamp", ilAesHex(String(Date.now()))],
+        ["appToken", token], ["extra", "2"],
+      ]);
+      const r = await ctx.http.request<any>(`${IL.API_BASE}/proved/user/account/map?${q}`, {
+        headers: this.headers(false), responseType: "json", timeoutMs: 15000,
+      });
+      if (Number(r.data?.code) === 200) {
+        return { ok: true, nickname: r.data.map?.nickName || r.data.map?.account || "蓝奏优享用户" };
+      }
+      return { ok: false, message: "蓝奏优享 Token 无效或已过期。" };
+    } catch {
+      return { ok: false, message: "蓝奏优享账号校验请求失败。" };
+    }
+  }
+
+  async parseShare(ctx: AdapterContext, url: string, pwd?: string) {
+    const m = url.match(/ilanzou\.(?:com|net|org|cn)\/s\/([A-Za-z0-9_-]+)/i) || url.match(/\/s\/([A-Za-z0-9_-]+)/);
+    const shareId = m?.[1] || (/^[A-Za-z0-9_-]{4,64}$/.test(url.trim()) ? url.trim() : "");
+    if (!shareId) throw new AdapterError("INVALID_URL", "无法识别蓝奏优享分享链接，应为 ilanzou.com/s/xxxx 格式。");
+    const uuid = await this.getUuid(ctx);
+    const files = await this.shareList(ctx, shareId, undefined, uuid);
+    void pwd;
+    return {
+      context: {
+        provider: "ilanzou",
+        shareKey: shareId,
+        raw: { shareId, uuid },
+      },
+      title: files.length === 1 && !files[0].isDir ? files[0].name : "蓝奏云优享版分享",
+      files,
+    };
+  }
+
+  async listShareChildren(ctx: AdapterContext, context: { shareKey: string; raw: Record<string, unknown> }, folderId?: string): Promise<RemoteFile[]> {
+    const shareId = String(context.raw?.shareId || context.shareKey);
+    const uuid = String(context.raw?.uuid || (await this.getUuid(ctx)));
+    const fid = folderId && !["0", "__root__", "root"].includes(folderId) ? folderId.replace(/^d:/, "") : undefined;
+    return this.shareList(ctx, shareId, fid, uuid);
+  }
+
+  private async shareDownload(ctx: AdapterContext, shareId: string, fileId: string, userId: string, uuid: string): Promise<string> {
+    const ts = String(Date.now());
+    const q = this.buildQuery([
+      ["downloadId", ilAesHex(`${fileId}|${userId}`)],
+      ["enable", "1"],
+      ["devType", IL.DEV_TYPE],
+      ["uuid", uuid],
+      ["timestamp", ilAesHex(ts)],
+      ["auth", ilAesHex(`${fileId}|${ts}`)],
+      ["shareId", shareId],
+    ]);
+    const url = `${IL.SHARE_API_BASE}/unproved/file/redirect?${q}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await ctx.http.request<string>(url, {
+        headers: { ...this.headers(false), Range: "bytes=0-0" },
+        responseType: "text",
+        timeoutMs: 25000,
+      });
+      const finalUrl = r.url || url;
+      try {
+        const u = new URL(finalUrl);
+        if (u.host !== "apix.ilanzou.com" || !u.pathname.startsWith("/unproved/file/redirect")) {
+          return finalUrl;
+        }
+      } catch { /* ignore */ }
+      const loc = r.headers["location"];
+      if (loc && /^https?:\/\//i.test(loc)) return loc;
+      if (r.status === 409) continue;
+      let json: any = null;
+      try { json = typeof r.data === "string" ? JSON.parse(r.data) : r.data; } catch { json = null; }
+      const link = String(json?.url || json?.data?.url || "");
+      if (link) return link.startsWith("http") ? link : new URL(link, IL.SHARE_API_BASE).toString();
+      throw new AdapterError("ILANZOU_LINK_FAILED", `蓝奏优享未返回下载地址：${json?.msg || "请检查文件分享权限"}`);
+    }
+    throw new AdapterError("ILANZOU_CHALLENGE", "蓝奏优享接口触发访问验证，请稍后重试。");
+  }
+
+  async getShareDownloadLinks(ctx: AdapterContext, context: { shareKey: string; raw: Record<string, unknown> }, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
+    const shareId = String(context.raw?.shareId || context.shareKey);
+    const uuid = String(context.raw?.uuid || (await this.getUuid(ctx)));
+    const userId = String(ctx.account?.extra?.userId || ctx.account?.secret?.userId || "");
+    const out: DownloadLinkInfo[] = [];
+    for (const f of items) {
+      if (f.isDir) continue;
+      const fileId = String(f.meta?.fileId || f.id.replace(/^f:/, ""));
+      const url = await this.shareDownload(ctx, shareId, fileId, userId, uuid);
+      out.push({
+        url,
+        fileName: f.name,
+        size: f.size || undefined,
+        canRange: true,
+        headers: {
+          "User-Agent": WEB_UA,
+          Referer: `${IL.WEB_SITE}/`,
+          Origin: IL.WEB_SITE,
+        },
+      });
+    }
+    return out;
+  }
+}

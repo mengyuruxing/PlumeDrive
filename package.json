@@ -1,0 +1,28 @@
+{
+  "name": "plumedrive",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PlumeDrive 云羽网盘 — 开源多网盘聚合、链接解析高速下载与 AI MCP 工作台",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "dev": "tsx scripts/dev.ts",
+    "dev:web": "pnpm --filter @plumedrive/web dev",
+    "dev:server": "pnpm --filter @plumedrive/core dev",
+    "dev:electron": "pnpm --filter @plumedrive/desktop dev",
+    "build": "pnpm --filter @plumedrive/web build && node scripts/bundle-core.mjs && pnpm --filter @plumedrive/desktop build",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "pnpm --filter @plumedrive/core test",
+    "start": "node packages/core/dist/cli.js",
+    "desktop": "node scripts/launch-desktop.mjs",
+    "dist": "node scripts/build-portable.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "latest",
+    "typescript": "^5.9.0",
+    "vitest": "latest"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  }
+}

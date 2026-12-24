@@ -1,0 +1,19 @@
+{
+  "name": "@plumedrive/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json && electron .",
+    "dist": "electron-builder --win --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "latest",
+    "electron-builder": "latest",
+    "typescript": "^5.9.0"
+  }
+}

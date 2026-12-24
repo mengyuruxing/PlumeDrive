@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+out/
+data/
+*.log
+.env
+.env.local
+.DS_Store
+*.part.json

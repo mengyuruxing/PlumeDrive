@@ -1,0 +1,38 @@
+PlumeDrive 云羽网盘
+Copyright (C) 2026 PlumeDrive Contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See the LICENSE file for full terms.
+
+Attribution & Acknowledgements
+==============================
+
+1. YunX / YunX-Desktop (云析)
+   - Projects: https://github.com/CYQawa/YunX and https://github.com/tidain/YunX-Desktop
+   - License: GNU Affero General Public License v3.0 (AGPL-3.0)
+   - Parts of this project adapt and port netdisk share-link parsing algorithms,
+     request parameters, authentication heuristics, and HTTP Range multi-chunk
+     download strategies from YunX-Desktop (Kotlin) to TypeScript. Original
+     copyright belongs to CYQawa, tidain, and their contributors.
+
+2. PanTools (https://pantools.cn/)
+   - Interaction workflows (multi-account hub, batch share saving, built-in MCP
+     integration) served as functional inspiration only. PlumeDrive contains
+     NO proprietary source code from PanTools (which is closed-source); all code
+     and visual designs in PlumeDrive are independently authored.
+
+3. quark-mcp
+   - Repository: https://github.com/chiehw/quark-mcp
+   - License: MIT
+   - Referenced for Quark share transfer task polling and download parameters.
+
+4. OpenList
+   - Repository: https://github.com/OpenListTeam/OpenList
+   - License: AGPL-3.0
+   - Referenced for netdisk driver protocols; PlumeDrive includes an OpenList
+     bridge adapter connecting to user-run OpenList instances over HTTP.
+
+5. MCP Model Context Protocol TypeScript SDK
+   - License: MIT

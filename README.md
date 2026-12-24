@@ -1,0 +1,62 @@
+# PlumeDrive 云羽网盘 🪶
+
+> **把网盘，交给一句话。** 开源的多网盘聚合登录、分享链接解析高速下载与原生 AI MCP 工作台。
+
+PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面/服务应用：
+- **复刻并升级 PanTools 的多网盘工作台流程**：一个界面统一管理多个网盘、多账号，批量转存、跨账号搜索、链接监控自动转存，内置标准 MCP 服务供 AI 一键调用。
+- **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、123、115、139 和彩云、蓝奏云、蓝奏优享版、光鸭等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘。
+- **「不用手动 F12」的登录体验**（Electron 桌面版）：点击「网页登录」弹出网盘**官方登录页**，你在里面扫码或账号登录后，程序自动捕获 Cookie 并通过后端校验加密保存；同时支持**界面内二维码扫码登录**、OAuth 跳转登录与手动 Cookie/Token 粘贴，以及桥接本地 [OpenList](https://github.com/OpenListTeam/OpenList)（把 OpenList 已挂载的 40+ 存储直接接入进来）。
+- **苹果式毛玻璃动态设计**：多层半透明磨砂材质、环境流光、内高光折射边框、细腻颗粒噪点、Apple 风格 Spring 弹簧物理动效与 GSAP 波浪入场，支持深浅双主题与多组极光配色。
+
+## 给 AI 用（MCP 接入）
+
+打开「AI · MCP 接入」页，开启 MCP 服务（默认 `http://127.0.0.1:18923/mcp`）后：
+1. 点击 **「一键写入 OpenCode 配置」**（自动合并写入 `~/.config/opencode/opencode.json` 并备份原配置），重开 OpenCode 会话即可；
+2. 或者手动复制 HTTP MCP 配置 / 本地 stdio 配置到 Claude Desktop、Cursor 等任意 MCP 客户端。
+
+AI 可调用工具（自动带 `plumedrive_` 前缀）：
+`list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`（支持自动转存上下文、递归展开文件夹、直接下载到本机目录并返回本地路径） · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`。
+
+## 快速开始（源码开发）
+
+环境要求：Node.js ≥ 22.14（推荐 24），pnpm ≥ 10。
+
+```bash
+pnpm install
+# 同时启动后端核心（127.0.0.1:8787）与 Vite 前端开发服务器（127.0.0.1:5173）
+pnpm dev
+# 浏览器打开 http://127.0.0.1:5173
+```
+
+### 桌面版（Electron）
+
+最简单的方式——在仓库根目录**双击 `启动云羽桌面版.cmd`**，或者执行：
+
+```bash
+pnpm desktop
+```
+
+它会自动检测是否缺少构建产物（缺了会先执行 `pnpm build`），随后启动桌面窗口（关闭窗口会最小化到系统托盘，右键托盘图标可退出）。
+
+**打包免安装便携版（纯本地离线构建，无需联网下载签名工具）**：
+
+```bash
+pnpm dist
+# 产物（约 15 秒生成）：
+#   release/PlumeDrive/PlumeDrive.exe                        — 解压即运行的便携目录
+#   release/PlumeDrive-0.1.0-Windows-x64-Portable.zip        — 可直接分发给他人的压缩包
+```
+
+> 若所在网络访问 GitHub 下载 Electron 二进制或访问网盘接口遇到证书校验问题（企业代理/杀毒软件根证书），请设置系统环境变量 `NODE_USE_SYSTEM_CA=1` 后重试。
+
+## 安全与合规说明
+
+- **凭证本地加密**：账号 Cookie / Token 使用 AES-256-GCM 加密存储在本地数据目录（桌面版优先使用系统 `safeStorage`），绝不上传第三方服务器；界面与日志只展示脱敏掩码。
+- **仅监听本机回环地址**：默认服务绑定 `127.0.0.1` 并校验 Host 头防 DNS Rebinding；MCP 端口可选 Bearer Token 保护。
+- **不破解限速与会员权益**：本项目不提供加速下载或突破转存/空间限制的能力。非会员网盘限速、分享下载配额等规则由网盘官方决定，工具仅在你自己账号的合法权限内代替手工操作。
+- **账号风控风险**：非官方 Cookie/API 调用存在触发网盘风控的可能（尤其百度网盘，云析官方也明确提示不建议用于百度）。请优先使用官方 OAuth/Open API 驱动（如 115 Open、123 Open、OpenList 官方驱动），并仅下载你有权下载的内容。
+
+## 许可证
+
+本项目整体采用 **GNU AGPL-3.0-or-later** 开源（见 `LICENSE` 与 `NOTICE`）。
+由于解析与下载策略部分移植自 AGPL-3.0 的 YunX-Desktop 项目，任何分发或通过网络提供服务的衍生修改版本同样须按 AGPL-3.0 开放完整源代码。

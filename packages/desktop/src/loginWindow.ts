@@ -1,0 +1,675 @@
+/**
+ * PlumeDrive 云羽网盘 — 内嵌官方登录窗口与 Cookie 自动抓取桥
+ *
+ * 流程（算法参考/移植自 YunX-Desktop (https://github.com/tidain/YunX-Desktop, AGPL-3.0)
+ * desktop/src/main/kotlin/com/yunx/app/ui/jcef/JcefLoginPane.kt 的「内嵌浏览器登录 + 轮询 Cookie 判断登录态」思路）：
+ *   1. 主进程收到 startBrowserLogin → 查 /api/providers 拿到该网盘的 loginUrl / cookieDomains / cookieSuccessKeys；
+ *   2. 为每次登录创建独立持久化分区 `persist:plume-login-<provider>-<timestamp>`，防止多账号串号 / 顶号；
+ *   3. 子窗口加载官方登录页（现代 Chrome UA，禁止出现 Electron 标识）；
+ *   4. 每 1.8 秒读取该分区 Cookie：命中 cookieSuccessKeys 任一且值非空、并连续两次轮询保持不变 → 自动提交后端保存；
+ *   5. 用户也可随时点击登录页右下角悬浮条「完成并导入」（loginPreload.ts）手动触发；
+ *   6. 后端校验失败时窗口保持打开，悬浮条展示错误摘要，用户继续操作或重试；成功 / 5 分钟超时 / 用户关窗时 resolve。
+ * License: AGPL-3.0-or-later
+ */
+import path from "node:path";
+import { BrowserWindow, ipcMain, screen, session } from "electron";
+import type { BrowserWindowConstructorOptions, IpcMainEvent, Session } from "electron";
+
+/** 现代桌面 Chrome UA：不带 Electron 字样，避免夸克/百度等返回访客态或拒绝访问 */
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+const POLL_INTERVAL_MS = 1800;
+const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+const META_FETCH_TIMEOUT_MS = 8000;
+const SAVE_TIMEOUT_MS = 95_000;
+
+type StatusTone = "info" | "ok" | "warn" | "error";
+
+export interface AccountInfoLite {
+  id: string;
+  provider?: string;
+  label?: string;
+  [key: string]: unknown;
+}
+
+export interface BrowserLoginInput {
+  provider: string;
+  loginUrl?: string;
+  label?: string;
+  apiBase: string;
+  sessionToken?: string;
+}
+
+export interface BrowserLoginOutput {
+  ok: boolean;
+  account?: AccountInfoLite;
+  message?: string;
+  cookiePreview?: string;
+}
+
+export interface CaptureCookiesInput {
+  url: string;
+  cookieDomains?: string[];
+  cookieSuccessKeys?: string[];
+}
+
+export interface CaptureCookiesOutput {
+  ok: boolean;
+  cookie?: string;
+  message?: string;
+}
+
+export interface CollectedCookies {
+  /** 同名 Cookie 去重后的 name → value（优先非空且较长值） */
+  record: Record<string, string>;
+  /** 拼好的 `k1=v1; k2=v2` Cookie 头字符串 */
+  cookie: string;
+  /** 是否命中任一 cookieSuccessKeys（且值非空） */
+  hasSuccess: boolean;
+  /** 命中的关键键名列表 */
+  presentKeys: string[];
+  /** 关键键值签名（用于判定连续两次轮询是否保持不变、以及失败后是否已变化） */
+  successSig: string;
+}
+
+interface ProviderInfo {
+  provider: string;
+  shortName: string;
+  loginUrl: string;
+  cookieDomains: string[];
+  cookieSuccessKeys: string[];
+}
+
+interface LoginSessionParams {
+  provider: string;
+  shortName: string;
+  loginUrl: string;
+  cookieDomains: string[];
+  cookieSuccessKeys: string[];
+  mode: "save" | "capture";
+  label?: string;
+  apiBase?: string;
+  sessionToken?: string;
+  parent?: BrowserWindow | null;
+}
+
+interface LoginSessionResult {
+  ok: boolean;
+  message?: string;
+  account?: AccountInfoLite;
+  cookie?: string;
+  cookiePreview?: string;
+}
+
+// ───────────────────────────── 通用工具 ─────────────────────────────
+
+export function isHttpUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const u = new URL(value.trim());
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function normalizeDomain(input: unknown): string {
+  return String(input ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+/, "")
+    .replace(/\/.*$/, "");
+}
+
+function normalizeList(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const s = item.trim();
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+/** 由 URL 推导兜底域名（如 https://pan.quark.cn → ["pan.quark.cn","quark.cn"]） */
+function fallbackDomainsFromUrl(url: string): string[] {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const parts = host.split(".");
+    const out = [host];
+    if (parts.length >= 2) {
+      const take = parts.length >= 3 && /^(com|net|org|gov|edu)$/i.test(parts[parts.length - 2]) ? 3 : 2;
+      const base = parts.slice(-take).join(".");
+      if (base !== host) out.push(base);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** /api/providers 不可用时的兜底网盘信息（仅保证登录窗口与手动导入可用；自动判定以 后端 meta 为准） */
+const FALLBACK_PROVIDERS: Record<string, Omit<ProviderInfo, "provider">> = {
+  quark: { shortName: "夸克网盘", loginUrl: "https://pan.quark.cn/", cookieDomains: [".quark.cn"], cookieSuccessKeys: ["__puus", "__pus"] },
+  uc: { shortName: "UC网盘", loginUrl: "https://drive.uc.cn/", cookieDomains: [".uc.cn"], cookieSuccessKeys: ["__puus", "__pus"] },
+  pan123: { shortName: "123云盘", loginUrl: "https://www.123pan.com/", cookieDomains: [".123pan.com", ".123865.com", ".123912.com"], cookieSuccessKeys: ["authorToken"] },
+  pan115: { shortName: "115网盘", loginUrl: "https://115.com/", cookieDomains: [".115.com"], cookieSuccessKeys: ["UID", "SEID"] },
+  baidu: { shortName: "百度网盘", loginUrl: "https://pan.baidu.com/", cookieDomains: [".baidu.com"], cookieSuccessKeys: ["BDUSS"] },
+  xunlei: { shortName: "迅雷云盘", loginUrl: "https://pan.xunlei.com/", cookieDomains: [".xunlei.com"], cookieSuccessKeys: ["sessionid", "uid"] },
+  c139: { shortName: "移动云盘", loginUrl: "https://yun.139.com/", cookieDomains: [".139.com"], cookieSuccessKeys: ["Os_SSo_Sid", "RMKEY", "authorization"] },
+  lanzou: { shortName: "蓝奏云", loginUrl: "https://up.woozooo.com/", cookieDomains: [".woozooo.com", ".lanzou.com"], cookieSuccessKeys: ["phpdisk_info"] },
+  ilanzou: { shortName: "蓝奏优享", loginUrl: "https://www.ilanzou.com/", cookieDomains: [".ilanzou.com"], cookieSuccessKeys: ["phpdisk_info"] },
+  guangya: { shortName: "光鸭云盘", loginUrl: "https://www.guangyapan.com/", cookieDomains: [".guangyapan.com"], cookieSuccessKeys: [] },
+  openlist: { shortName: "OpenList", loginUrl: "https://github.com/OpenListTeam/OpenList", cookieDomains: [], cookieSuccessKeys: [] },
+};
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveProviderInfo(apiBase: string, provider: string, inputLoginUrl?: string): Promise<ProviderInfo> {
+  const fallback = FALLBACK_PROVIDERS[provider];
+  let meta: Partial<ProviderInfo> | null = null;
+  try {
+    const base = (apiBase || "").replace(/\/+$/, "");
+    if (base) {
+      const res = await fetchWithTimeout(`${base}/api/providers`, { headers: { Accept: "application/json" } }, META_FETCH_TIMEOUT_MS);
+      if (res.ok) {
+        const list: unknown = await res.json();
+        if (Array.isArray(list)) {
+          const hit = list.find((p: any) => p && p.id === provider) as any;
+          if (hit) {
+            meta = {
+              provider,
+              shortName: typeof hit.shortName === "string" && hit.shortName ? hit.shortName : hit.name || provider,
+              loginUrl: typeof hit.loginUrl === "string" ? hit.loginUrl : "",
+              cookieDomains: normalizeList(hit.cookieDomains),
+              cookieSuccessKeys: normalizeList(hit.cookieSuccessKeys),
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // 后端暂不可达时退回内置兜底
+  }
+
+  const loginUrl = (isHttpUrl(inputLoginUrl) && inputLoginUrl.trim()) || (meta && isHttpUrl(meta.loginUrl) && meta.loginUrl.trim()) || (fallback && isHttpUrl(fallback.loginUrl) && fallback.loginUrl) || (!fallback && isHttpUrl(inputLoginUrl) ? inputLoginUrl.trim() : "") || "";
+  const cookieDomains = (meta?.cookieDomains?.length ? meta.cookieDomains : fallback?.cookieDomains || []).slice();
+  const domains = cookieDomains.length > 0 ? cookieDomains : fallbackDomainsFromUrl(loginUrl);
+  const cookieSuccessKeys = (meta?.cookieSuccessKeys?.length ? meta.cookieSuccessKeys : fallback?.cookieSuccessKeys || []).slice();
+
+  return {
+    provider,
+    shortName: (meta?.shortName || fallback?.shortName || provider).trim(),
+    loginUrl,
+    cookieDomains: domains,
+    cookieSuccessKeys,
+  };
+}
+
+/**
+ * 收集指定分区内目标域名的 Cookie：
+ * - 域名匹配：cookie.domain 去掉前导点后等于 domains 项或以其结尾（如 .quark.cn 匹配 .quark.cn 与 pan.quark.cn）；
+ *   domains 为空时收集该分区全部 Cookie；
+ * - 同名 Cookie 多域并存时按名称去重：只保留非空值，多个非空值取较长者（例如 __puus 在 .quark.cn 与 pan.quark.cn 都下发时取更完整的）。
+ */
+export async function collectCookies(ses: Session, domains: string[], successKeys: string[]): Promise<CollectedCookies> {
+  const all = await ses.cookies.get({});
+  const wanted = normalizeList(domains).map(normalizeDomain).filter(Boolean);
+  const best = new Map<string, string>();
+
+  for (const c of all) {
+    if (!c || typeof c.name !== "string" || !c.name.trim()) continue;
+    const value = typeof c.value === "string" ? c.value : "";
+    if (!value) continue; // 忽略空值 Cookie（如删除标记 / 访客占位）
+    if (wanted.length > 0) {
+      const host = normalizeDomain(c.domain);
+      if (!host) continue;
+      const matched = wanted.some((d) => host === d || host.endsWith("." + d));
+      if (!matched) continue;
+    }
+    const prev = best.get(c.name);
+    if (prev === undefined || value.length > prev.length) best.set(c.name, value);
+  }
+
+  const record: Record<string, string> = {};
+  const cookie = Array.from(best.entries())
+    .map(([k, v]) => {
+      record[k] = v;
+      return `${k}=${v}`;
+    })
+    .join("; ");
+
+  const keys = normalizeList(successKeys);
+  const presentKeys = keys.filter((k) => {
+    const v = best.get(k);
+    return typeof v === "string" && v.trim().length > 0;
+  });
+  const successSig = JSON.stringify(presentKeys.map((k) => `${k}=${best.get(k) ?? ""}`));
+
+  return { record, cookie, hasSuccess: presentKeys.length > 0, presentKeys, successSig };
+}
+
+function buildCookiePreview(col: CollectedCookies): string {
+  const count = Object.keys(col.record).length;
+  const keyNote = col.presentKeys.length ? `（关键凭证：${col.presentKeys.join("、")}）` : "";
+  return `已捕获 ${count} 项 Cookie 字段${keyNote}，具体内容已脱敏`;
+}
+
+function shorten(text: string, maxLen: number): string {
+  const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!clean) return "未知错误";
+  return clean.length > maxLen ? clean.slice(0, maxLen) + "…" : clean;
+}
+
+async function saveCookiesToBackend(
+  apiBase: string,
+  payload: { provider: string; label?: string; cookies: Record<string, string> },
+  sessionToken?: string,
+): Promise<{ ok: true; account: AccountInfoLite } | { ok: false; message: string }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+  if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+  try {
+    const res = await fetchWithTimeout(
+      `${apiBase.replace(/\/+$/, "")}/api/accounts/from-login-cookies`,
+      { method: "POST", headers, body: JSON.stringify(payload) },
+      SAVE_TIMEOUT_MS,
+    );
+    const text = await res.text();
+    let data: any = undefined;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    if (res.ok && data && typeof data === "object" && typeof data.id === "string" && data.id) {
+      return { ok: true, account: data as AccountInfoLite };
+    }
+    const errMsg =
+      (data && typeof data === "object" && data.error && typeof data.error.message === "string" && data.error.message) ||
+      (typeof data === "string" && data.trim() ? shorten(data, 160) : "") ||
+      (res.ok ? "后端返回的账号信息不完整，请重试" : `保存凭证失败（HTTP ${res.status}）`);
+    return { ok: false, message: errMsg };
+  } catch (e: any) {
+    if (e?.name === "AbortError") return { ok: false, message: "保存凭证超时，请检查网络后重试" };
+    return { ok: false, message: `无法连接后端服务：${e?.message || e}` };
+  }
+}
+
+// ───────────────────────────── 子窗口会话 ─────────────────────────────
+
+function computeChildPosition(parent: BrowserWindow | null | undefined, width: number, height: number): { x: number; y: number } | null {
+  if (!parent || parent.isDestroyed()) return null;
+  try {
+    const b = parent.getBounds();
+    let x = Math.round(b.x + (b.width - width) / 2);
+    let y = Math.round(b.y + (b.height - height) / 2);
+    const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+    x = Math.max(area.x, Math.min(x, area.x + area.width - width));
+    y = Math.max(area.y, Math.min(y, area.y + area.height - height));
+    return { x, y };
+  } catch {
+    return null;
+  }
+}
+
+function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult> {
+  return new Promise<LoginSessionResult>((resolve) => {
+    const preloadPath = path.join(__dirname, "loginPreload.js");
+    const partition = `persist:plume-login-${params.provider}-${Date.now()}`;
+    const ses = session.fromPartition(partition);
+    ses.setUserAgent(USER_AGENT);
+
+    const width = 1080;
+    const height = 760;
+    const title =
+      params.mode === "save"
+        ? `登录 ${params.shortName} - 登录后凭证将自动保存`
+        : `登录 ${params.shortName} - 完成登录后自动读取 Cookie`;
+
+    const tracked = new Set<BrowserWindow>();
+    let settled = false;
+    let finishing = false;
+    let timedOut = false;
+    let pollBusy = false;
+    let status: { text: string; tone: StatusTone } = { text: "正在监听登录状态", tone: "info" };
+    let prevSig: string | null = null;
+    let stableCount = 0;
+    let failedSig: string | null = null;
+    let pollTimer: NodeJS.Timeout | null = null;
+    let timeoutTimer: NodeJS.Timeout | null = null;
+
+    function reinject(win: BrowserWindow): void {
+      try {
+        if (settled || win.isDestroyed() || win.webContents.isDestroyed()) return;
+        win.webContents.send("plume-login-reinject", { text: status.text, tone: status.tone });
+      } catch {
+        /* 窗口可能正在销毁 */
+      }
+    }
+
+    function pushStatus(text: string, tone: StatusTone = "info"): void {
+      status = { text: text || "正在监听登录状态", tone };
+      for (const w of tracked) reinject(w);
+    }
+
+    function finish(result: LoginSessionResult): void {
+      if (settled) return;
+      settled = true;
+      if (pollTimer) clearInterval(pollTimer);
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      ipcMain.removeListener("plume-login-manual-finish", onManualFinish);
+      for (const w of Array.from(tracked)) {
+        try {
+          if (!w.isDestroyed()) w.destroy();
+        } catch {
+          /* ignore */
+        }
+      }
+      tracked.clear();
+      resolve(result);
+      // 延迟清空本次登录的隔离会话 Cookie，避免凭证明文长期滞留在本地磁盘分区中
+      setTimeout(() => {
+        void ses
+          .clearStorageData({ storages: ["cookies", "localstorage", "indexdb", "cachestorage", "serviceworkers"] })
+          .catch(() => undefined);
+      }, 200);
+    }
+
+    function finishTimeout(): void {
+      pushStatus("登录超时，请重试", "error");
+      finish({ ok: false, message: "登录超时，请重试" });
+    }
+
+    async function submit(col: CollectedCookies): Promise<void> {
+      if (settled || finishing) return;
+      finishing = true;
+      try {
+        if (params.mode === "capture") {
+          pushStatus("已检测到登录凭证，正在读取…", "ok");
+          finish({ ok: true, cookie: col.cookie, cookiePreview: buildCookiePreview(col) });
+          return;
+        }
+        pushStatus("正在校验并保存登录凭证…", "info");
+        const res = await saveCookiesToBackend(
+          params.apiBase || "",
+          { provider: params.provider, label: params.label?.trim() || undefined, cookies: col.record },
+          params.sessionToken,
+        );
+        if (settled) return;
+        if (res.ok) {
+          finish({
+            ok: true,
+            account: res.account,
+            message: "登录成功，已安全保存凭证",
+            cookiePreview: buildCookiePreview(col),
+          });
+          return;
+        }
+        // 后端校验失败：窗口保持打开，提示错误摘要，允许用户继续操作或再次点击「完成并导入」重试
+        failedSig = col.successSig || null;
+        pushStatus(`导入失败：${shorten(res.message, 44)}`, "error");
+      } catch (e: any) {
+        if (settled) return;
+        failedSig = col.successSig || null;
+        pushStatus(`导入失败：${shorten(e?.message || String(e), 44)}`, "error");
+      } finally {
+        finishing = false;
+        if (timedOut && !settled) finishTimeout();
+      }
+    }
+
+    async function pollTick(): Promise<void> {
+      if (settled || pollBusy || finishing) return;
+      if (timedOut) {
+        finishTimeout();
+        return;
+      }
+      if (params.cookieSuccessKeys.length === 0) return; // 纯 OAuth / Token 型：只依赖用户点击「完成并导入」
+      pollBusy = true;
+      try {
+        const col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
+        if (settled || finishing) return;
+        if (!col.hasSuccess) {
+          if (prevSig !== null) {
+            prevSig = null;
+            stableCount = 0;
+            if (status.tone === "ok") pushStatus("正在监听登录状态", "info");
+          }
+          return;
+        }
+        if (col.successSig === prevSig) {
+          stableCount += 1;
+        } else {
+          prevSig = col.successSig;
+          stableCount = 1;
+          pushStatus("已检测到登录态，正在确认…", "ok");
+        }
+        // 连续两次轮询（间隔 1.8 秒）保持不变 → 自动提交；失败过的签名不再自动重复提交，等用户重登或手动点击
+        if (stableCount >= 2 && col.successSig !== failedSig) {
+          await submit(col);
+        }
+      } catch {
+        /* Cookie 读取偶发失败忽略，下一轮重试 */
+      } finally {
+        pollBusy = false;
+        if (timedOut && !settled && !finishing) finishTimeout();
+      }
+    }
+
+    async function handleManualFinish(): Promise<void> {
+      if (settled || finishing) return;
+      failedSig = null;
+      pushStatus("正在读取登录凭证…", "info");
+      let col: CollectedCookies;
+      try {
+        col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
+      } catch {
+        pushStatus("读取 Cookie 失败，请稍后重试", "warn");
+        return;
+      }
+      if (settled) return;
+      if (Object.keys(col.record).length === 0) {
+        pushStatus(params.cookieSuccessKeys.length > 0 ? "尚未检测到登录凭证，请先在页面完成登录" : "未读取到 Cookie，请先在页面完成登录", "warn");
+        return;
+      }
+      await submit(col);
+    }
+
+    function onManualFinish(event: IpcMainEvent): void {
+      if (settled) return;
+      const senderId = event.sender.id;
+      let fromThisSession = false;
+      for (const w of tracked) {
+        if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.id === senderId) {
+          fromThisSession = true;
+          break;
+        }
+      }
+      if (!fromThisSession) return; // 只响应当前登录窗口（含其 OAuth 弹窗）发来的事件
+      void handleManualFinish();
+    }
+
+    function attachWindow(win: BrowserWindow, isMain: boolean): void {
+      tracked.add(win);
+      const wc = win.webContents;
+      if (isMain) {
+        // 保留自定义标题，不让页面 document.title 覆盖
+        win.on("page-title-updated", (event) => event.preventDefault());
+      }
+      wc.setUserAgent(USER_AGENT);
+      wc.on("dom-ready", () => reinject(win));
+      wc.on("did-navigate", () => reinject(win));
+      wc.on("did-navigate-in-page", () => reinject(win));
+      wc.on("did-fail-load", (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3) return; // -3 = ERR_ABORTED（重定向/主动取消）
+        status = { text: `页面加载失败：${shorten(errorDescription || String(errorCode), 40)}，可刷新或重新打开`, tone: "warn" };
+        for (const w of tracked) reinject(w);
+        try {
+          if (!win.isDestroyed() && !win.isVisible()) win.show();
+        } catch {
+          /* ignore */
+        }
+      });
+      // 登录页常通过 window.open 唤起 passport / OAuth 弹窗：共享同一隔离 session 与悬浮条 preload
+      wc.setWindowOpenHandler(({ url }) => {
+        if (!isHttpUrl(url)) return { action: "deny" };
+        const popupOptions: BrowserWindowConstructorOptions = {
+          width: 640,
+          height: 760,
+          show: true,
+          autoHideMenuBar: true,
+          backgroundColor: "#ffffff",
+          title: params.shortName,
+          ...(win.isDestroyed() ? {} : { parent: win }),
+          webPreferences: {
+            session: ses,
+            preload: preloadPath,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: false,
+            spellcheck: false,
+          },
+        };
+        return { action: "allow", overrideBrowserWindowOptions: popupOptions };
+      });
+      wc.on("did-create-window", (child) => attachWindow(child, false));
+      if (isMain) {
+        win.once("ready-to-show", () => {
+          try {
+            if (!win.isDestroyed()) win.show();
+          } catch {
+            /* ignore */
+          }
+        });
+        win.on("closed", () => {
+          tracked.delete(win);
+          if (!settled) finish({ ok: false, message: "已取消登录" });
+        });
+      } else {
+        win.on("closed", () => tracked.delete(win));
+      }
+    }
+
+    // ── 创建主登录子窗口 ──
+    let win: BrowserWindow;
+    try {
+      const pos = computeChildPosition(params.parent, width, height);
+      const options: BrowserWindowConstructorOptions = {
+        width,
+        height,
+        minWidth: 760,
+        minHeight: 560,
+        show: false,
+        title,
+        autoHideMenuBar: true,
+        backgroundColor: "#ffffff",
+        ...(pos ? { x: pos.x, y: pos.y } : {}),
+        ...(params.parent && !params.parent.isDestroyed() ? { parent: params.parent } : {}),
+        webPreferences: {
+          session: ses,
+          preload: preloadPath,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: false,
+          spellcheck: false,
+        },
+      };
+      win = new BrowserWindow(options);
+    } catch (e: any) {
+      ses.clearStorageData().catch(() => undefined);
+      resolve({ ok: false, message: `无法创建登录窗口：${e?.message || e}` });
+      return;
+    }
+
+    attachWindow(win, true);
+    ipcMain.on("plume-login-manual-finish", onManualFinish);
+    pollTimer = setInterval(() => {
+      void pollTick();
+    }, POLL_INTERVAL_MS);
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      if (!finishing && !settled) finishTimeout();
+    }, LOGIN_TIMEOUT_MS);
+
+    // 首次加载不自动注入状态（preload 自带默认文案）；就绪后开始监听
+    win.loadURL(params.loginUrl).catch((e: any) => {
+      if (settled) return;
+      const code = e?.code || e?.errno;
+      if (code === -3 || String(e?.message || "").includes("ERR_ABORTED")) return;
+      pushStatus(`页面加载失败：${shorten(e?.message || String(e), 40)}`, "warn");
+      try {
+        if (!win.isDestroyed()) win.show();
+      } catch {
+        /* ignore */
+      }
+    });
+  });
+}
+
+// ───────────────────────────── 对外入口 ─────────────────────────────
+
+/** 打开内嵌官方登录窗口，扫码/登录后自动抓取 Cookie 并回调后端保存账号 */
+export async function runBrowserLogin(input: BrowserLoginInput, parent?: BrowserWindow | null): Promise<BrowserLoginOutput> {
+  const provider = typeof input?.provider === "string" ? input.provider.trim() : "";
+  if (!provider) return { ok: false, message: "缺少网盘类型 provider" };
+  const apiBase = (typeof input?.apiBase === "string" ? input.apiBase : "").replace(/\/+$/, "");
+  if (!isHttpUrl(apiBase)) return { ok: false, message: "后端服务地址无效，无法保存登录凭证" };
+
+  const info = await resolveProviderInfo(apiBase, provider, input?.loginUrl);
+  if (!isHttpUrl(info.loginUrl)) {
+    return { ok: false, message: `未找到 ${info.shortName} 的官方登录地址，请检查后端网盘配置或手动填写登录 URL` };
+  }
+
+  const result = await runLoginSession({
+    provider,
+    shortName: info.shortName,
+    loginUrl: info.loginUrl,
+    cookieDomains: info.cookieDomains,
+    cookieSuccessKeys: info.cookieSuccessKeys,
+    mode: "save",
+    label: input.label,
+    apiBase,
+    sessionToken: input.sessionToken,
+    parent,
+  });
+
+  if (result.ok) {
+    return { ok: true, account: result.account, message: result.message || "登录成功，已安全保存凭证", cookiePreview: result.cookiePreview };
+  }
+  return { ok: false, message: result.message || "登录失败，请重试" };
+}
+
+/** 仅打开登录窗口抓取 Cookie 字符串（不建账号，供 OpenList 导入等自定义场景） */
+export async function captureCookiesOnly(input: CaptureCookiesInput, parent?: BrowserWindow | null): Promise<CaptureCookiesOutput> {
+  const url = typeof input?.url === "string" ? input.url.trim() : "";
+  if (!isHttpUrl(url)) return { ok: false, message: "仅支持 http/https 登录页面" };
+  let shortName = "自定义站点";
+  try {
+    shortName = new URL(url).hostname;
+  } catch {
+    /* ignore */
+  }
+  const result = await runLoginSession({
+    provider: "capture",
+    shortName,
+    loginUrl: url,
+    cookieDomains: normalizeList(input?.cookieDomains),
+    cookieSuccessKeys: normalizeList(input?.cookieSuccessKeys),
+    mode: "capture",
+    parent,
+  });
+  if (result.ok && typeof result.cookie === "string") return { ok: true, cookie: result.cookie };
+  return { ok: false, message: result.message || "未抓取到 Cookie" };
+}
