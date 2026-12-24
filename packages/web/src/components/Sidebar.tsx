@@ -177,11 +177,6 @@ export function Sidebar() {
                       </span>
                     </>
                   )}
-                  {item.id === "mcp" && (
-                    <span className="nav-badge ai" title="原生 AI MCP 接入">
-                      AI
-                    </span>
-                  )}
                   {item.id === "files" && accounts.length > 0 && (
                     <span className="nav-badge">{accounts.length}</span>
                   )}
