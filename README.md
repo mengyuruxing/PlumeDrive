@@ -18,6 +18,14 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 AI 可调用工具（自动带 `plumedrive_` 前缀）：
 `list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`（支持自动转存上下文、递归展开文件夹、直接下载到本机目录并返回本地路径） · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`。
 
+## 下载与安装（Windows 免安装便携版）
+
+不想配置开发环境？直接在 **[Releases 页面](https://github.com/mengyuruxing/PlumeDrive/releases/latest)** 下载最新版 `PlumeDrive-x.x.x-Windows-x64-Portable.zip`：
+
+1. 完整解压到任意目录，双击 **`PlumeDrive\PlumeDrive.exe`** 即可运行（无需安装 Node.js 或任何运行时）；
+2. 首次打开如提示 Windows SmartScreen「Windows 已保护你的电脑」，点击「更多信息」→「仍要运行」（纯本地离线打包、未购买商业代码签名证书的正常提示）；
+3. 登录过的网盘账号默认加密保存在系统 `%APPDATA%\PlumeDrive 云羽` 目录中，左下角「默认下载位置 → 修改」可指定保存文件的目录。
+
 ## 快速开始（源码开发）
 
 环境要求：Node.js ≥ 22.14（推荐 24），pnpm ≥ 10。
