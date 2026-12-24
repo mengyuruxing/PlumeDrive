@@ -146,6 +146,13 @@ async function attachLocalStorageToken(win: BrowserWindow | null | undefined, pr
   try {
     const token = await win.webContents.executeJavaScript(`(() => {
       try {
+        // 最优先：localStorage.getItem('authorToken') 原值（官方文档指定键名，避免抓到无关 JWT）
+        const direct = localStorage.getItem('authorToken');
+        if (direct) {
+          const s = String(direct).trim().replace(/^"|"$/g, '').replace(/^Bearer\\s+/i, '');
+          const m = s.match(/eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{6,}/);
+          if (m && m[0]) return m[0];
+        }
         const found = [];
         const jwtRe = /eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{6,}/g;
         const pushAll = (raw) => {
@@ -408,6 +415,29 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
     const ses = session.fromPartition(partition);
     ses.setUserAgent(USER_AGENT);
 
+    // 123 专属：直接监听浏览器官方前端发出的真实 API 请求，原样录下它携带的 Authorization 头（最权威的凭证来源）
+    let sniffedAuthToken = "";
+    if (params.provider === "pan123") {
+      try {
+        ses.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
+          try {
+            const u = details.url || "";
+            if ((u.includes("123pan") || u.includes("123278") || u.includes("123865")) &&
+                (u.includes("/b/api/") || u.includes("/api/")) &&
+                !u.includes("sign_in")) {
+              const rh = details.requestHeaders || {};
+              const authVal = rh["Authorization"] || rh["authorization"] || "";
+              const clean = authVal.replace(/^Bearer\s+/i, "").trim();
+              if (clean.length > 40 && clean.split(".").length === 3) {
+                sniffedAuthToken = clean;
+              }
+            }
+          } catch {}
+          callback({ requestHeaders: details.requestHeaders });
+        });
+      } catch {}
+    }
+
     const width = 1080;
     const height = 760;
     const title =
@@ -513,6 +543,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       try {
         let col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
         col = await attachLocalStorageToken(win, params.provider, col);
+        if (sniffedAuthToken) { col.token = sniffedAuthToken; col.hasSuccess = true; }
         if (settled || finishing) return;
         if (!hasEnoughLoginCookies(params, col)) {
           if (prevSig !== null) {
@@ -549,6 +580,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       try {
         col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
         col = await attachLocalStorageToken(win, params.provider, col);
+        if (sniffedAuthToken) col.token = sniffedAuthToken; // 优先使用官方前端真实发出的 Authorization 头 token
       } catch {
         pushStatus("读取 Cookie 失败，请稍后重试", "warn");
         return;

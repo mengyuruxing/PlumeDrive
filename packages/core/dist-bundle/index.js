@@ -32095,28 +32095,53 @@ var init_quark = __esm({
 // packages/core/src/adapters/pan123.ts
 var pan123_exports = {};
 __export(pan123_exports, {
-  Pan123Adapter: () => Pan123Adapter
+  Pan123Adapter: () => Pan123Adapter,
+  webQuerySignature: () => webQuerySignature
 });
 import { randomUUID } from "node:crypto";
-function crc32Hex(input) {
+function crc32Unsigned(input) {
   let crc = 4294967295;
-  const buf = Buffer.from(input, "utf8");
-  for (let i = 0; i < buf.length; i++) {
-    crc = (CRC_TABLE[(crc ^ buf[i]) & 255] ^ crc >>> 8) >>> 0;
+  for (const b of Buffer.from(input, "utf8")) crc = (CRC32_TABLE[(crc ^ b) & 255] ^ crc >>> 8) >>> 0;
+  return (crc ^ 4294967295) >>> 0;
+}
+function webQuerySignature(seconds, nonce, path5) {
+  const d = new Date((seconds + 8 * 3600) * 1e3);
+  const p = (n, l = 2) => String(n).padStart(l, "0");
+  const minute = `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
+  const table = "adefghlmyi";
+  const digits = Array.from(minute, (ch) => table[Number(ch)]).join("");
+  const key = String(crc32Unsigned(digits));
+  const stamp = String(seconds);
+  const rand = String(nonce);
+  const payload = [stamp, rand, path5, "web", "3", key].join("|");
+  return { key, value: `${stamp}-${rand}-${crc32Unsigned(payload)}` };
+}
+function withWebQuerySign(rawUrl, path5, extraParams) {
+  const u = new URL(rawUrl);
+  if (extraParams) {
+    for (const [k, v] of Object.entries(extraParams)) u.searchParams.set(k, v);
   }
-  return ((crc ^ 4294967295) >>> 0).toString(16);
+  const nonce = Math.floor(Math.random() * 1e7);
+  const { key, value } = webQuerySignature(Math.floor(Date.now() / 1e3), nonce, path5);
+  u.searchParams.set(key, value);
+  return u.toString();
+}
+function officialWebHeaders(token, cookie, refererOrigin = "https://yun.123pan.cn") {
+  return {
+    Authorization: `Bearer ${token}`,
+    Platform: "web",
+    "App-Version": "3",
+    Origin: refererOrigin,
+    Referer: refererOrigin.endsWith("/") ? refererOrigin : refererOrigin + "/",
+    "User-Agent": WEB_UA,
+    Accept: "application/json, text/plain, */*",
+    ...cookie ? { Cookie: cookie } : {}
+  };
 }
 function makeSign(path5) {
-  const ts = Math.floor(Date.now() / 1e3);
-  const d = new Date((ts + 57600) * 1e3);
-  const pad = (n, len = 2) => String(n).padStart(len, "0");
-  const minute = `${pad(d.getUTCFullYear(), 4)}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}`;
-  const substituted = Array.from(minute, (ch) => SIGN_TABLE[Number(ch)] || ch).join("");
-  const authKey = crc32Hex(substituted);
-  const random = Math.floor(Math.random() * 1e7);
-  const data = `${ts}|${random}|${path5}|web|3|${authKey}`;
-  const authValue = `${ts}-${random}-${crc32Hex(data)}`;
-  return { "auth-key": authKey, "auth-value": authValue };
+  const { value } = webQuerySignature(Math.floor(Date.now() / 1e3), Math.floor(Math.random() * 1e7), path5);
+  const parts = value.split("-");
+  return { "auth-key": parts[0] || "", "auth-value": value };
 }
 function sleep2(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -32518,7 +32543,7 @@ async function expandNonDirItems(ctx, context, items) {
   }
   return out;
 }
-var import_undici2, WEB_UA, DART_UA, API_BASE, DEVICE_UUID, DOWNLOAD_HOSTS, DOWNLOAD_REFERER, SIGN_TABLE, CRC_TABLE, Pan123Adapter;
+var import_undici2, WEB_UA, DART_UA, WEB_API_BASE, API_BASE, LEGACY_API_BASES, DEVICE_UUID, CRC32_TABLE, workingHostByToken, DOWNLOAD_HOSTS, DOWNLOAD_REFERER, CRC_TABLE, Pan123Adapter;
 var init_pan123 = __esm({
   "packages/core/src/adapters/pan123.ts"() {
     "use strict";
@@ -32526,11 +32551,22 @@ var init_pan123 = __esm({
     init_base();
     WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36";
     DART_UA = "Dart/3.12 (dart:io)";
-    API_BASE = "https://yun.123pan.cn";
+    WEB_API_BASE = "https://api.123278.com";
+    API_BASE = WEB_API_BASE;
+    LEGACY_API_BASES = ["https://yun.123pan.cn", "https://yun.123pan.com"];
     DEVICE_UUID = randomUUID().replace(/-/g, "").toLowerCase();
+    CRC32_TABLE = (() => {
+      const t = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+        t[i] = c >>> 0;
+      }
+      return t;
+    })();
+    workingHostByToken = /* @__PURE__ */ new Map();
     DOWNLOAD_HOSTS = ["https://www.123865.com", "https://yun.123pan.com"];
     DOWNLOAD_REFERER = "https://www.123pan.com/";
-    SIGN_TABLE = "adefghlmyijnopkqrstubcvwsz";
     CRC_TABLE = (() => {
       const table = new Uint32Array(256);
       for (let i = 0; i < 256; i++) {
@@ -32574,64 +32610,46 @@ var init_pan123 = __esm({
       };
       async validateAccount(ctx) {
         const token = getToken(ctx);
-        if (!token && !getCookie(ctx)) {
-          return { ok: false, message: "\u672A\u627E\u5230 123 \u4E91\u76D8\u7684 authorToken\uFF0C\u8BF7\u5148\u767B\u5F55\uFF08\u672C\u5DE5\u5177\u4F1A\u81EA\u52A8\u8BFB\u53D6 localStorage \u4E2D\u7684 authorToken\uFF09\u3002" };
-        }
         if (!token) {
-          return { ok: false, message: "\u5DF2\u6293\u53D6\u5230 Cookie\uFF0C\u4F46 123 \u4E2A\u4EBA\u76D8\u63A5\u53E3\u9700\u8981 localStorage \u4E2D\u7684 authorToken \u624D\u80FD\u901A\u8FC7\u9274\u6743\uFF0C\u8BF7\u4F7F\u7528\u7F51\u9875\u767B\u5F55\u65B9\u5F0F\u3002" };
+          return { ok: false, message: "\u672A\u6293\u5230 123 \u767B\u5F55 Token\uFF08authorToken\uFF09\u3002\u8BF7\u767B\u5F55\u540E\u7B49 3 \u79D2\u6216\u70B9\u300C\u5B8C\u6210\u5E76\u5BFC\u5165\u300D\uFF0C\u6216\u624B\u52A8\u7C98\u8D34 localStorage \u7684 authorToken\u3002" };
         }
         const path5 = "/b/api/user/info";
-        const attempts = [];
-        const h1 = signedHeaders(ctx, path5);
-        h1.Origin = "https://yun.123pan.cn";
-        h1.Referer = "https://yun.123pan.cn/";
-        attempts.push({ url: `https://yun.123pan.cn${path5}`, headers: h1 });
-        const h2 = baseAuthHeaders(ctx, {
-          platform: "web",
-          "app-version": "3",
-          loginuuid: DEVICE_UUID,
-          Origin: "https://yun.123pan.com",
-          Referer: "https://yun.123pan.com/"
-        });
-        attempts.push({ url: `https://yun.123pan.com${path5}`, headers: h2 });
-        const h3 = signedHeaders(ctx, path5);
-        h3.Origin = "https://yun.123pan.com";
-        h3.Referer = "https://yun.123pan.com/";
-        attempts.push({ url: `https://yun.123pan.com${path5}`, headers: h3 });
-        const h4 = baseAuthHeaders(ctx, {
-          platform: "web",
-          "app-version": "3",
-          Origin: "https://www.123pan.com",
-          Referer: "https://www.123pan.com/"
-        });
-        attempts.push({ url: "https://www.123pan.com/api/user/info", headers: h4 });
+        const cookie = getCookie(ctx);
+        const hosts = [
+          WEB_API_BASE,
+          ...LEGACY_API_BASES
+        ];
         const failures = [];
-        for (const target of attempts) {
+        for (const host of hosts) {
           try {
-            const res = await ctx.http.request(target.url, { headers: target.headers, timeoutMs: 12e3, responseType: "json" });
+            const u = withWebQuerySign(`${host}${path5}`, path5);
+            const origin = host === WEB_API_BASE ? "https://yun.123pan.cn" : host;
+            const headers = officialWebHeaders(token, cookie || void 0, origin);
+            const res = await ctx.http.request(u, { headers, timeoutMs: 12e3, responseType: "json" });
             const json3 = res.data;
-            const host = new URL(target.url).host;
-            if (res.ok && json3 && Number(json3.code) === 0) {
-              const d = json3.data || {};
+            const shortHost = new URL(host).host;
+            if (res.ok && json3 && Number(json3.code) === 0 && json3.data && typeof json3.data === "object") {
+              const d = json3.data;
               const hasUser = Boolean(
-                d && typeof d === "object" && (d.Nickname || d.nickname || d.Username || d.UserId || d.userID || d.userId || d.SpacePermanent !== void 0 || Object.keys(d).length > 0)
+                d.Nickname || d.nickname || d.Username || d.UserId || d.userID || d.userId || d.SpaceUsed !== void 0 || d.SpacePermanent !== void 0 || Object.keys(d).length > 0
               );
               if (hasUser) {
+                workingHostByToken.set(token.slice(-20), host);
                 const nickname = d.Nickname || d.nickname || d.Username || void 0;
-                const avatar = d.Avatar || d.avatar || d.HeadImg || void 0;
+                const avatar = d.Avatar || d.avatar || void 0;
                 return { ok: true, ...nickname ? { nickname } : {}, ...avatar ? { avatar } : {} };
               }
-              failures.push(`${host}:\u8FD4\u56DE\u7A7A\u7528\u6237\u6570\u636E`);
+              failures.push(`${shortHost}:\u8FD4\u56DE\u7A7A\u6570\u636E`);
               continue;
             }
             const code = json3?.code ?? res.status;
-            const msg = (json3?.message || json3?.msg || "\u54CD\u5E94\u975E JSON").toString().slice(0, 40);
-            failures.push(`${host} code=${code} ${msg}`);
+            const msg = String(json3?.message || json3?.msg || (res.ok ? "\u672A\u77E5\u54CD\u5E94" : `HTTP ${res.status}`)).slice(0, 40);
+            failures.push(`${shortHost} code=${code} ${msg}`);
           } catch (e) {
-            failures.push(`\u7F51\u7EDC\u5F02\u5E38 ${String(e?.message || e).slice(0, 36)}`);
+            failures.push(`${host} \u7F51\u7EDC\u5F02\u5E38 ${String(e?.message || e).slice(0, 30)}`);
           }
         }
-        return { ok: false, message: `123 \u767B\u5F55\u6001\u6821\u9A8C\u672A\u901A\u8FC7\uFF1A${failures.slice(0, 3).join(" | ")}` };
+        return { ok: false, message: `123 \u6821\u9A8C\u672A\u901A\u8FC7\uFF1A${failures.slice(0, 3).join(" | ")}` };
       }
       async parseShare(ctx, url, pwd) {
         const { shareKey, sharePwd: urlPwd } = parseShareUrl(url);
@@ -32841,9 +32859,11 @@ var init_pan123 = __esm({
             inDirectSpace: "false"
           });
           const path5 = "/b/api/file/list/new";
-          const headers = signedHeaders(ctx, path5);
-          headers.Referer = "https://www.123pan.com/";
-          const res = await ctx.http.request(`${API_BASE}${path5}?${qs.toString()}`, {
+          const token = getToken(ctx);
+          const host = token && workingHostByToken.get(token.slice(-20)) || API_BASE;
+          const headers = token ? officialWebHeaders(token, getCookie(ctx) || void 0, "https://yun.123pan.cn") : signedHeaders(ctx, path5);
+          const url = withWebQuerySign(`${host}${path5}`, path5, Object.fromEntries(qs.entries()));
+          const res = await ctx.http.request(url, {
             headers,
             timeoutMs: 2e4,
             responseType: "json"

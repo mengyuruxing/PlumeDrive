@@ -8,6 +8,7 @@ import { DownloadManager } from "../src/downloader/manager.js";
 import { detectLinks, extractPwd, stripToShareUrl } from "../src/detector.js";
 import { Vault } from "../src/vault.js";
 import { QuarkAdapter } from "../src/adapters/quark.js";
+import { webQuerySignature } from "../src/adapters/pan123.js";
 import type { StoredAccount } from "../src/types.js";
 
 describe("detector 链接与提取码识别", () => {
@@ -25,6 +26,24 @@ describe("detector 链接与提取码识别", () => {
     expect(extractPwd("链接: https://pan.baidu.com/s/1abc 提取码: abcd")).toBe("abcd");
     const clean = stripToShareUrl("前缀文字 https://pan.quark.cn/s/xyz123?pwd=8899 后文");
     expect(clean.startsWith("https://pan.quark.cn/s/xyz123")).toBe(true);
+  });
+});
+
+describe("123 官方网页签名算法（对齐官方 JS 测试向量）", () => {
+  it("6 组官方向量全部逐字节一致", () => {
+    const vectors = [
+      [1793954674, 7281101, "1865872004", "1793954674-7281101-1132797017"],
+      [1793954881, 2942085, "2503593959", "1793954881-2942085-2537196531"],
+      [1793954893, 3824935, "2503593959", "1793954893-3824935-3689354057"],
+      [1793952000, 1234567, "3490705463", "1793952000-1234567-3835748752"],
+      [1793952059, 1234567, "3490705463", "1793952059-1234567-1949791130"],
+      [1793952060, 1234567, "2690974904", "1793952060-1234567-689195031"],
+    ];
+    for (const [s, n, k, v] of vectors) {
+      const out = webQuerySignature(s, n, "/b/api/user/info");
+      expect(out.key).toBe(k);
+      expect(out.value).toBe(v);
+    }
   });
 });
 

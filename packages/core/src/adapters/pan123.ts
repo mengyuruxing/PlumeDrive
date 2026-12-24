@@ -12,9 +12,75 @@ import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./base.j
 const WEB_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36";
 const DART_UA = "Dart/3.12 (dart:io)";
-const API_BASE = "https://yun.123pan.cn";
-/** 123 风控要求设备指纹 loginuuid 为 32 位十六进制且同一设备长期固定（不能每次请求随机生成带横线的 UUID） */
+/** 2026 官方网页 JS 实际使用的网站私有 API 网关（go-123pan 逆向官方模块核实） */
+const WEB_API_BASE = "https://api.123278.com";
+const API_BASE = WEB_API_BASE;
+const LEGACY_API_BASES = ["https://yun.123pan.cn", "https://yun.123pan.com"];
+/** 123 风控要求设备指纹 loginuuid 为 32 位十六进制且同一设备长期固定 */
 const DEVICE_UUID = randomUUID().replace(/-/g, "").toLowerCase();
+
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32Unsigned(input: string): number {
+  let crc = 0xffffffff;
+  for (const b of Buffer.from(input, "utf8")) crc = (CRC32_TABLE[(crc ^ b) & 0xff] ^ (crc >>> 8)) >>> 0;
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * 123 官方前端 app 模块 33755 请求签名（十进制 CRC32、北京时间 UTC+8 分钟、10 字符表 adefghlmyi）：
+ * 返回 query 参数名（时间键十进制 CRC32 字符串）与 query 参数值 "<ts>-<nonce>-<十进制校验和>"。
+ * 已对齐官方 JS 测试向量 6/6。
+ */
+export function webQuerySignature(seconds: number, nonce: number, path: string): { key: string; value: string } {
+  const d = new Date((seconds + 8 * 3600) * 1000);
+  const p = (n: number, l = 2) => String(n).padStart(l, "0");
+  const minute = `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
+  const table = "adefghlmyi";
+  const digits = Array.from(minute, (ch) => table[Number(ch)]).join("");
+  const key = String(crc32Unsigned(digits));
+  const stamp = String(seconds);
+  const rand = String(nonce);
+  const payload = [stamp, rand, path, "web", "3", key].join("|");
+  return { key, value: `${stamp}-${rand}-${crc32Unsigned(payload)}` };
+}
+
+/** 给网站 API 请求 URL 拼接官方要求的 query 签名参数 */
+function withWebQuerySign(rawUrl: string, path: string, extraParams?: Record<string, string>): string {
+  const u = new URL(rawUrl);
+  if (extraParams) {
+    for (const [k, v] of Object.entries(extraParams)) u.searchParams.set(k, v);
+  }
+  const nonce = Math.floor(Math.random() * 10_000_000);
+  const { key, value } = webQuerySignature(Math.floor(Date.now() / 1000), nonce, path);
+  u.searchParams.set(key, value);
+  return u.toString();
+}
+
+/** 官方网页 API 标准请求头（Bearer token，Platform=web, App-Version=3） */
+function officialWebHeaders(token: string, cookie?: string, refererOrigin = "https://yun.123pan.cn"): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Platform: "web",
+    "App-Version": "3",
+    Origin: refererOrigin,
+    Referer: refererOrigin.endsWith("/") ? refererOrigin : refererOrigin + "/",
+    "User-Agent": WEB_UA,
+    Accept: "application/json, text/plain, */*",
+    ...(cookie ? { Cookie: cookie } : {}),
+  };
+}
+
+/** 记录每个 token 在验证时成功的网关域名，后续列目录/下载沿用它 */
+const workingHostByToken = new Map<string, string>();
 const DOWNLOAD_HOSTS = ["https://www.123865.com", "https://yun.123pan.com"];
 const DOWNLOAD_REFERER = "https://www.123pan.com/";
 const SIGN_TABLE = "adefghlmyijnopkqrstubcvwsz";
@@ -42,16 +108,10 @@ function crc32Hex(input: string): string {
 
 /** 123 云盘 Web 签名头（auth-key / auth-value，签名内部固定 web/3） */
 function makeSign(path: string): Record<string, string> {
-  const ts = Math.floor(Date.now() / 1000);
-  const d = new Date((ts + 57600) * 1000);
-  const pad = (n: number, len = 2) => String(n).padStart(len, "0");
-  const minute = `${pad(d.getUTCFullYear(), 4)}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}`;
-  const substituted = Array.from(minute, (ch) => SIGN_TABLE[Number(ch)] || ch).join("");
-  const authKey = crc32Hex(substituted);
-  const random = Math.floor(Math.random() * 10_000_000);
-  const data = `${ts}|${random}|${path}|web|3|${authKey}`;
-  const authValue = `${ts}-${random}-${crc32Hex(data)}`;
-  return { "auth-key": authKey, "auth-value": authValue };
+  // 部分旧网关仍读取 auth-key/auth-value 请求头，统一对齐十进制 CRC32 协议
+  const { value } = webQuerySignature(Math.floor(Date.now() / 1000), Math.floor(Math.random() * 10_000_000), path);
+  const parts = value.split("-");
+  return { "auth-key": parts[0] || "", "auth-value": value };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -532,71 +592,50 @@ export class Pan123Adapter implements NetdiskAdapter {
 
   async validateAccount(ctx: AdapterContext): Promise<{ ok: boolean; nickname?: string; avatar?: string; message?: string }> {
     const token = getToken(ctx);
-    if (!token && !getCookie(ctx)) {
-      return { ok: false, message: "未找到 123 云盘的 authorToken，请先登录（本工具会自动读取 localStorage 中的 authorToken）。" };
-    }
     if (!token) {
-      return { ok: false, message: "已抓取到 Cookie，但 123 个人盘接口需要 localStorage 中的 authorToken 才能通过鉴权，请使用网页登录方式。" };
+      return { ok: false, message: "未抓到 123 登录 Token（authorToken）。请登录后等 3 秒或点「完成并导入」，或手动粘贴 localStorage 的 authorToken。" };
     }
 
     const path = "/b/api/user/info";
-    const attempts: Array<{ url: string; headers: Record<string, string> }> = [];
-    // 方式 1：YunX 文档主域 yun.123pan.cn + auth-key/auth-value 签名 + Bearer + Origin/Referer
-    const h1 = signedHeaders(ctx, path);
-    h1.Origin = "https://yun.123pan.cn";
-    h1.Referer = "https://yun.123pan.cn/";
-    attempts.push({ url: `https://yun.123pan.cn${path}`, headers: h1 });
-    // 方式 2：OpenList 验证方式 yun.123pan.com + origin/referer + Bearer（不强带签名头）
-    const h2 = baseAuthHeaders(ctx, {
-      platform: "web",
-      "app-version": "3",
-      loginuuid: DEVICE_UUID,
-      Origin: "https://yun.123pan.com",
-      Referer: "https://yun.123pan.com/",
-    });
-    attempts.push({ url: `https://yun.123pan.com${path}`, headers: h2 });
-    // 方式 3：yun.123pan.com 也走签名头
-    const h3 = signedHeaders(ctx, path);
-    h3.Origin = "https://yun.123pan.com";
-    h3.Referer = "https://yun.123pan.com/";
-    attempts.push({ url: `https://yun.123pan.com${path}`, headers: h3 });
-    // 方式 4：www.123pan.com 网页同源接口（平台 /api/user/info 无 /b 前缀）
-    const h4 = baseAuthHeaders(ctx, {
-      platform: "web",
-      "app-version": "3",
-      Origin: "https://www.123pan.com",
-      Referer: "https://www.123pan.com/",
-    });
-    attempts.push({ url: "https://www.123pan.com/api/user/info", headers: h4 });
-
+    // 用户浏览器登录态里自带的 Cookie（若有），加上 localStorage 抓到的真实 token 一起发
+    const cookie = getCookie(ctx);
+    const hosts = [
+      WEB_API_BASE,
+      ...LEGACY_API_BASES,
+    ];
     const failures: string[] = [];
-    for (const target of attempts) {
+
+    for (const host of hosts) {
       try {
-        const res = await ctx.http.request<any>(target.url, { headers: target.headers, timeoutMs: 12000, responseType: "json" });
+        const u = withWebQuerySign(`${host}${path}`, path);
+        const origin = host === WEB_API_BASE ? "https://yun.123pan.cn" : host;
+        const headers = officialWebHeaders(token, cookie || undefined, origin);
+        const res = await ctx.http.request<any>(u, { headers, timeoutMs: 12000, responseType: "json" });
         const json = res.data;
-        const host = new URL(target.url).host;
-        if (res.ok && json && Number(json.code) === 0) {
-          const d = json.data || {};
+        const shortHost = new URL(host).host;
+        if (res.ok && json && Number(json.code) === 0 && json.data && typeof json.data === "object") {
+          const d = json.data;
           const hasUser = Boolean(
-            (d && typeof d === "object") &&
-            (d.Nickname || d.nickname || d.Username || d.UserId || d.userID || d.userId || d.SpacePermanent !== undefined || Object.keys(d).length > 0),
+            d.Nickname || d.nickname || d.Username || d.UserId || d.userID || d.userId ||
+            d.SpaceUsed !== undefined || d.SpacePermanent !== undefined || Object.keys(d).length > 0,
           );
           if (hasUser) {
+            workingHostByToken.set(token.slice(-20), host);
             const nickname = d.Nickname || d.nickname || d.Username || undefined;
-            const avatar = d.Avatar || d.avatar || d.HeadImg || undefined;
+            const avatar = d.Avatar || d.avatar || undefined;
             return { ok: true, ...(nickname ? { nickname } : {}), ...(avatar ? { avatar } : {}) };
           }
-          failures.push(`${host}:返回空用户数据`);
+          failures.push(`${shortHost}:返回空数据`);
           continue;
         }
         const code = json?.code ?? res.status;
-        const msg = (json?.message || json?.msg || "响应非 JSON").toString().slice(0, 40);
-        failures.push(`${host} code=${code} ${msg}`);
+        const msg = String(json?.message || json?.msg || (res.ok ? "未知响应" : `HTTP ${res.status}`)).slice(0, 40);
+        failures.push(`${shortHost} code=${code} ${msg}`);
       } catch (e: any) {
-        failures.push(`网络异常 ${String(e?.message || e).slice(0, 36)}`);
+        failures.push(`${host} 网络异常 ${String(e?.message || e).slice(0, 30)}`);
       }
     }
-    return { ok: false, message: `123 登录态校验未通过：${failures.slice(0, 3).join(" | ")}` };
+    return { ok: false, message: `123 校验未通过：${failures.slice(0, 3).join(" | ")}` };
   }
 
   async parseShare(
@@ -839,9 +878,13 @@ export class Pan123Adapter implements NetdiskAdapter {
         inDirectSpace: "false",
       });
       const path = "/b/api/file/list/new";
-      const headers = signedHeaders(ctx, path);
-      headers.Referer = "https://www.123pan.com/";
-      const res = await ctx.http.request<any>(`${API_BASE}${path}?${qs.toString()}`, {
+      const token = getToken(ctx);
+      const host = (token && workingHostByToken.get(token.slice(-20))) || API_BASE;
+      const headers = token
+        ? officialWebHeaders(token, getCookie(ctx) || undefined, "https://yun.123pan.cn")
+        : signedHeaders(ctx, path);
+      const url = withWebQuerySign(`${host}${path}`, path, Object.fromEntries(qs.entries()));
+      const res = await ctx.http.request<any>(url, {
         headers,
         timeoutMs: 20000,
         responseType: "json",
