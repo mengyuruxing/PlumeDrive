@@ -280,13 +280,13 @@ export function AccountsPage() {
             已登录 {accounts.length} 个账号，其中 {totalActive} 个状态正常 · 凭证全部以 AES-256-GCM 加密保存在本机，可随时导出加密备份带走。
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button type="button" className="btn" onClick={() => openBackup("export")} title="导出加密备份">
-            <Download size={15} />
-            导出加密备份
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openBackup("export")} title="导出加密备份（含账号凭证）">
+            <Download size={13} />
+            导出备份
           </button>
-          <button type="button" className="btn" onClick={() => openBackup("import")} title="从加密备份导入">
-            <Upload size={15} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openBackup("import")} title="从加密备份导入账号">
+            <Upload size={13} />
             导入备份
           </button>
           <motion.button
@@ -394,15 +394,8 @@ export function AccountsPage() {
           <EmptyState
             icon={<UserRoundCheck size={28} />}
             title={accounts.length === 0 ? "还没有登录任何网盘账号" : "没有匹配的账号"}
-            desc={accounts.length === 0 ? "从下方「支持的一整排网盘」中挑选一个，按界面指引跳转登录或粘贴 Cookie，几秒钟即可连接。" : "换个关键词试试。"}
-            action={
-              accounts.length === 0 ? (
-                <motion.button type="button" className="btn btn-primary" whileTap={{ scale: 0.96 }} onClick={() => openAccountModal("quark")}>
-                  <Plus size={15} />
-                  先连接夸克网盘
-                </motion.button>
-              ) : undefined
-            }
+            desc={accounts.length === 0 ? "从下方平台卡片选择「连接」，或点击右上角「添加网盘账号」统一添加。" : "换个关键词试试。"}
+            action={undefined}
           />
         </GlassCard>
       ) : (
@@ -679,18 +672,18 @@ function AccountCard({
         </div>
       )}
 
-      <div className="account-actions">
-        <button type="button" className="btn btn-sm" onClick={onFiles} title="浏览该账号的网盘文件">
+      <div className="account-actions" style={{ flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-sm btn-primary" onClick={onFiles} title="浏览该账号的网盘文件">
           <FolderOpen size={13} />
           打开文件
         </button>
-        <button type="button" className="btn btn-sm" onClick={onVerify} disabled={verifying} title="验证登录状态是否仍然有效">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onVerify} disabled={verifying} title="验证登录状态是否仍然有效">
           {verifying ? <LoaderCircle size={13} className="spin" /> : <ShieldCheck size={13} />}
-          {verifying ? "验证中…" : "验证状态"}
+          {verifying ? "验证中…" : "验证"}
         </button>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onRelogin} title="重新登录（更新凭证）">
           <RefreshCw size={13} />
-          重新登录
+          重登
         </button>
         <div style={{ flex: 1 }} />
         <button type="button" className="icon-btn danger" onClick={onDelete} title="删除账号" aria-label="删除账号">

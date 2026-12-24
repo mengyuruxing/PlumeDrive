@@ -40,6 +40,7 @@ export interface McpStatusInfo {
 export interface McpConfigInfo {
   url: string;
   token: string;
+  instructions?: string;
   openCode: Record<string, unknown>;
   openCodeStdio?: Record<string, unknown>;
   claudeDesktop: Record<string, unknown>;

@@ -582,15 +582,15 @@ export function FilesPage() {
         )}
       </GlassCard>
 
-      {/* 底部浮出操作栏 */}
+      {/* 底部操作栏：静态排列不悬浮遮挡列表行 */}
       <AnimatePresence>
         {selectedFiles.length > 0 && (
           <motion.div
             className="action-dock"
-            style={{ position: "fixed", left: "calc(var(--sidebar-w) + 34px)", right: 26, bottom: 22, marginTop: 0, zIndex: 60, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}
-            initial={{ opacity: 0, y: 30, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 30, scale: 0.96 }}
+            style={{ position: "relative", marginTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
             transition={{ type: "spring", stiffness: 440, damping: 32 }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
@@ -604,23 +604,6 @@ export function FilesPage() {
               </button>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                title="复制所选文件的完整保存路径规则"
-                onClick={async () => {
-                  const lines = selectedFiles.map((f) => `${settings.downloadDir}\\${f.name}`).join("\n");
-                  try {
-                    await navigator.clipboard.writeText(lines);
-                    toast("info", `已复制 ${selectedFiles.length} 个文件的预计保存路径（下载完成后可在下载管理中打开所在位置）`);
-                  } catch {
-                    toast("info", "下载完成后可在「下载管理」中一键打开所在文件夹");
-                  }
-                }}
-              >
-                <FolderOpen size={14} />
-                打开所在位置
-              </button>
               <motion.button
                 type="button"
                 className="btn btn-primary"

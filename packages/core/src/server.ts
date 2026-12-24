@@ -39,7 +39,7 @@ import { detectLinks, extractPwd, stripToShareUrl } from "./detector.js";
 import { DownloadManager } from "./downloader/manager.js";
 import { WebDavServer } from "./services/webdav.js";
 import { PlumeMcpServer } from "./mcp/server.js";
-import { listPlumeMcpTools } from "./mcp/tools.js";
+import { listPlumeMcpTools, PLUME_MCP_INSTRUCTIONS } from "./mcp/tools.js";
 
 const VERSION = "0.1.0";
 
@@ -1203,22 +1203,25 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     const url = actualMcpUrl;
     const token = settings.mcp.token;
     const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
-    const openCodeRemote: Record<string, unknown> = { type: "remote", url, oauth: false };
+    // OpenCode V2 官方规范：mcp.servers.<name>，codemode:false 让工具直接以 plumedrive_* 出现在工具列表
+    const openCodeRemote: Record<string, unknown> = { type: "remote", url, oauth: false, codemode: false };
     if (headers) openCodeRemote.headers = headers;
     const openCodeConfig = { mcp: { servers: { plumedrive: openCodeRemote } } };
     const claudeDesktop = token
+      ? { mcpServers: { plumedrive: { type: "http", url, headers } } }
+      : { mcpServers: { plumedrive: { type: "http", url } } };
+    const cursor = token
       ? { mcpServers: { plumedrive: { url, headers } } }
       : { mcpServers: { plumedrive: { url } } };
-    const cursor = claudeDesktop;
     const stdioSpec = getStdioScriptPath();
     const apiBase = `http://${host}:${boundPort}`;
     const stdioEnv: Record<string, string> = { PLUME_API_URL: apiBase };
     if (token) stdioEnv.PLUME_MCP_TOKEN = token;
     const openCodeStdio = {
-      mcp: { servers: { plumedrive: { type: "local", command: stdioSpec.command, environment: stdioEnv } } },
+      mcp: { servers: { plumedrive: { type: "local", command: stdioSpec.command, environment: stdioEnv, codemode: false } } },
     };
     const claudeStdio = { mcpServers: { plumedrive: { command: stdioSpec.command[0], args: stdioSpec.command.slice(1), env: stdioEnv } } };
-    return c.json({ url, token: token || "", openCode: openCodeConfig, openCodeStdio, claudeDesktop, claudeStdio, cursor });
+    return c.json({ url, token: token || "", instructions: PLUME_MCP_INSTRUCTIONS, openCode: openCodeConfig, openCodeStdio, claudeDesktop, claudeStdio, cursor });
   });
 
   app.post("/api/mcp/apply-opencode", async (c) => {
@@ -1241,7 +1244,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
 
     const url = actualMcpUrl;
     const token = settings.mcp.token;
-    const serverEntry: Record<string, unknown> = { type: "remote", url, oauth: false };
+    const serverEntry: Record<string, unknown> = { type: "remote", url, oauth: false, codemode: false };
     if (token) serverEntry.headers = { Authorization: `Bearer ${token}` };
 
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -1265,7 +1268,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     return c.json({
       ok: true,
       path: target,
-      message: `已写入 OpenCode 配置（原配置已自动备份为 .bak-plumedrive）。重开 OpenCode 会话或执行 /mcps 即可看到 plumedrive 工具。`,
+      message: `已写入 ${target}（已备份原文件）。OpenCode 会自动热加载，无需重启；输入 /mcps 查看连接状态即可。`,
     });
   });
 

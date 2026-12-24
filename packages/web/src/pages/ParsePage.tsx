@@ -576,16 +576,6 @@ export function ParsePage() {
           <h1 className="page-title">粘贴链接，剩下的交给云羽。</h1>
           <p className="page-sub">一次粘贴多条分享链接或整段分享文案，自动识别平台与提取码，展开文件夹挑选文件，再一键直连下载到本机或转存到自己的网盘。</p>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button type="button" className="btn" onClick={() => navigate("transfers", { tab: "batch" })}>
-            <FolderPlus size={15} />
-            批量转存工作台
-          </button>
-          <button type="button" className="btn" onClick={() => navigate("downloads")}>
-            <Download size={15} />
-            下载管理
-          </button>
-        </div>
       </div>
 
       <div className="parse-layout">
@@ -719,53 +709,15 @@ export function ParsePage() {
             </div>
           )}
 
-          {/* 解析结果 */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
-            <AnimatePresence initial={false}>
-              {items.map((it) => (
-                <ParseResultCard
-                  key={it.key}
-                  item={it}
-                  onRemove={() => removeItem(it.key)}
-                  onReparse={() => reparseItem(it.key)}
-                  onOpenFolder={(f) => openFolder(it.key, f)}
-                  onGoRoot={() => goRoot(it.key)}
-                  onGoPath={(idx) => updateItem(it.key, (cur) => ({ ...cur, path: cur.path.slice(0, idx) }))}
-                  onToggle={(f) => toggleSelect(it.key, f)}
-                  onSelectAll={(v) => selectAllInFolder(it.key, v)}
-                  onInvert={() => invertFolder(it.key)}
-                  onDownload={() => void downloadItem(it)}
-                  onSave={() => openSaveDialog(it)}
-                  downloading={downloadingKeys.has(it.key)}
-                  onLogin={() => {
-                    const prov = String(it.result?.provider || it.source.provider || "");
-                    openAccountModal(prov && prov !== "unknown" && prov !== "direct" ? (prov as ProviderId) : undefined, {
-                      reason: "解析或下载该链接需要对应网盘账号的登录态，登录后会自动重试。",
-                    });
-                  }}
-                />
-              ))}
-            </AnimatePresence>
-
-            {items.length === 0 && !parsingAll && (
-              <GlassCard style={{ padding: 0 }}>
-                <EmptyState
-                  icon={<Sparkles size={28} />}
-                  title="解析结果会出现在这里"
-                  desc="粘贴分享链接后点击「识别并解析」。你可以展开分享里的文件夹逐层挑选文件，勾选后直接下载到本机，或转存到自己的网盘。"
-                />
-              </GlassCard>
-            )}
-          </div>
-
-          {/* 底部悬停操作栏 */}
+          {/* 统一选择与下载操作栏：放在结果列表上方静态展示，不再悬浮遮挡卡片按钮 */}
           <AnimatePresence>
             {okItems.length > 0 && (
               <motion.div
                 className="action-dock"
-                initial={{ opacity: 0, y: 26, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 26, scale: 0.97 }}
+                style={{ position: "relative", bottom: "auto", marginTop: 12, marginBottom: 2 }}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
               >
                 <div className="dock-row">
@@ -807,7 +759,6 @@ export function ParsePage() {
                       disabled={selectedAllKeys.length === 0 || downloadingKeys.size > 0}
                       whileTap={{ scale: 0.96 }}
                       onClick={() => {
-                        // 依次为每个已选的解析结果创建下载任务
                         for (const key of selectedAllKeys) {
                           const it = itemsRef.current.find((x) => x.key === key);
                           if (it) void downloadItem(it);
@@ -820,7 +771,7 @@ export function ParsePage() {
                     <motion.button
                       type="button"
                       className="btn"
-                      disabled={selectedAllKeys.length === 0 || accounts.length === 0}
+                      disabled={selectedAllKeys.length === 0}
                       whileTap={{ scale: 0.96 }}
                       onClick={() => {
                         if (accounts.length === 0) {
@@ -833,7 +784,7 @@ export function ParsePage() {
                         setSaveDir("0");
                         setSaveDialog({ open: true, keys: selectedAllKeys });
                       }}
-                      title={accounts.length === 0 ? "还没有登录任何网盘账号" : "转存到我的网盘"}
+                      title={accounts.length === 0 ? "还没有登录任何网盘账号（点击去添加）" : "转存到我的网盘"}
                     >
                       <Save size={15} />
                       转存到我的网盘
@@ -843,6 +794,46 @@ export function ParsePage() {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* 解析结果 */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
+            <AnimatePresence initial={false}>
+              {items.map((it) => (
+                <ParseResultCard
+                  key={it.key}
+                  item={it}
+                  onRemove={() => removeItem(it.key)}
+                  onReparse={() => reparseItem(it.key)}
+                  onOpenFolder={(f) => openFolder(it.key, f)}
+                  onGoRoot={() => goRoot(it.key)}
+                  onGoPath={(idx) => updateItem(it.key, (cur) => ({ ...cur, path: cur.path.slice(0, idx) }))}
+                  onToggle={(f) => toggleSelect(it.key, f)}
+                  onSelectAll={(v) => selectAllInFolder(it.key, v)}
+                  onInvert={() => invertFolder(it.key)}
+                  onDownload={() => void downloadItem(it)}
+                  onSave={() => openSaveDialog(it)}
+                  downloading={downloadingKeys.has(it.key)}
+                  onLogin={() => {
+                    const prov = String(it.result?.provider || it.source.provider || "");
+                    openAccountModal(prov && prov !== "unknown" && prov !== "direct" ? (prov as ProviderId) : undefined, {
+                      reason: "解析或下载该链接需要对应网盘账号的登录态，登录后会自动重试。",
+                    });
+                  }}
+                />
+              ))}
+            </AnimatePresence>
+
+            {items.length === 0 && !parsingAll && (
+              <GlassCard style={{ padding: 0 }}>
+                <EmptyState
+                  icon={<Sparkles size={28} />}
+                  title="解析结果会出现在这里"
+                  desc="粘贴分享链接后点击「识别并解析」。你可以展开分享里的文件夹逐层挑选文件，勾选后直接下载到本机，或转存到自己的网盘。"
+                />
+              </GlassCard>
+            )}
+          </div>
+
         </div>
 
         {/* 侧栏：解析历史 / 收藏夹 */}
@@ -1292,37 +1283,9 @@ function ParseResultCard({
               )}
             </div>
 
-            {/* 卡片底部操作 */}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-                padding: "11px 16px 13px 18px",
-                borderTop: "1px solid var(--divider)",
-                flexWrap: "wrap",
-              }}
-            >
-              <div style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.5, flex: "1 1 200px" }}>
-                提示：勾选文件夹会由后端自动递归展开其中所有文件；双击文件夹可进入查看。
-              </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <motion.button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={stats.count === 0 || downloading}
-                  whileTap={{ scale: 0.96 }}
-                  onClick={onDownload}
-                >
-                  {downloading ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}
-                  {downloading ? "正在创建任务…" : "下载到本地"}
-                </motion.button>
-                <motion.button type="button" className="btn" disabled={stats.count === 0} whileTap={{ scale: 0.96 }} onClick={onSave}>
-                  <Save size={15} />
-                  转存到我的网盘
-                </motion.button>
-              </div>
+            {/* 提示说明：下载与转存统一由列表上方操作栏执行，避免重复按钮 */}
+            <div style={{ padding: "10px 18px 12px", borderTop: "1px solid var(--divider)", fontSize: 11.5, color: "var(--text-3)", lineHeight: 1.5 }}>
+              提示：勾选文件夹会由后端自动递归展开其中所有文件；双击文件夹可进入查看。勾选后在上方「下载到本地」统一下载。
             </div>
           </>
         )}

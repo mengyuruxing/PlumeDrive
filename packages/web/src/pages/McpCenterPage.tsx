@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  Bot, Copy, KeyRound, RefreshCw, ShieldCheck, Sparkles, Terminal, Wand2,
+  Bot, Copy, FileCode2, KeyRound, RefreshCw, ShieldCheck, Terminal, Wand2,
 } from "lucide-react";
 import { api, errorMessage } from "../api";
 import { useApp } from "../store";
@@ -10,17 +10,18 @@ import { GlassCard, Segmented, Toggle } from "../components/ui";
 
 type ClientKey = "opencode" | "opencodeStdio" | "claudeDesktop" | "cursor";
 
-const PROMPTS = [
-  "以后我发网盘分享链接给你，请直接用 plumedrive 的 parse_share 和 download_share 下载到我的默认下载目录，完成后直接读取本地文件。",
-  "帮我解析这个分享链接，列出里面的视频文件，只把最大的 3 个下载到 D:\\Downloads，并告诉我保存路径。",
-  "把夸克链接 https://pan.quark.cn/s/xxxx 转存到我已登录的夸克主账号根目录（先用 list_accounts 找账号 ID）。",
+const STEPS = [
+  { num: "1", title: "开启本地服务", desc: "仅监听本机 127.0.0.1，账号凭证加密保存在本机，不经过第三方服务器。" },
+  { num: "2", title: "写入客户端配置", desc: "OpenCode 支持一键写入并自动热加载；其他客户端复制对应格式的配置 JSON。" },
+  { num: "3", title: "直接发链接给 AI", desc: "使用规范已通过 MCP 标准 instructions 自动注入，连接后直接发分享链接即可。" },
 ];
 
-const STEPS = [
-  { num: "1", title: "开启本地服务", desc: "仅监听本机 127.0.0.1，账号凭证由本地加密库保管，不经过第三方服务器。" },
-  { num: "2", title: "写入客户端配置", desc: "一键合并写入 OpenCode 全局配置并自动备份原文件，也可手动复制 JSON。" },
-  { num: "3", title: "直接把链接发给 AI", desc: "在账号中心登录一次后，直接把分享文案发给 AI 即可解析并下载到本机。" },
-];
+const TARGET_HINTS: Record<ClientKey, string> = {
+  opencode: "写入位置：全局 ~/.config/opencode/opencode.json（或项目根目录 opencode.json）的 mcp.servers 字段",
+  opencodeStdio: "写入位置：同 OpenCode 配置文件的 mcp.servers 字段（stdio 模式由 OpenCode 拉起本地桥接进程）",
+  claudeDesktop: "写入位置：Claude Desktop 配置文件 claude_desktop_config.json 的 mcpServers 字段（或 Claude Code 的 MCP 配置）",
+  cursor: "写入位置：Cursor 全局配置 ~/.cursor/mcp.json 的 mcpServers 字段，或 Settings → MCP → Add Custom MCP",
+};
 
 export function McpCenterPage() {
   const { mcpStatus, mcpConfig, settings, refreshMcp, refreshMcpConfig, saveSettings, toast, backendOnline } = useApp();
@@ -63,6 +64,9 @@ export function McpCenterPage() {
     }
   };
 
+  const mcpUrl = mcpStatus.url || "http://127.0.0.1:18923/mcp";
+  const instructions = mcpConfig?.instructions || "";
+
   const configObj = mcpConfig
     ? client === "opencode"
       ? mcpConfig.openCode
@@ -71,14 +75,45 @@ export function McpCenterPage() {
         : client === "claudeDesktop"
           ? mcpConfig.claudeDesktop
           : mcpConfig.cursor
-    : { mcp: { servers: { plumedrive: { type: "remote", url: mcpStatus.url || "http://127.0.0.1:18923/mcp", oauth: false } } } };
+    : { mcp: { servers: { plumedrive: { type: "remote", url: mcpUrl, oauth: false, codemode: false } } } };
+
+  const configJsonText = JSON.stringify(configObj, null, 2);
+
+  /** 给 AI 的完整接入说明块：连接配置 + 调用规范（不再是聊天话术） */
+  const buildAiOnboardingText = () => {
+    return [
+      "请接入并使用本机已运行的 PlumeDrive MCP 网盘服务器（支持解析网盘分享、下载到本地硬盘、浏览已登录网盘）。",
+      "",
+      "## 1. 连接配置（MCP Streamable HTTP）",
+      `服务器名称：plumedrive`,
+      `端点地址：${mcpUrl}`,
+      `传输方式：Streamable HTTP（POST ${mcpUrl}）`,
+      settings.mcp.token ? `鉴权请求头：Authorization: Bearer ${settings.mcp.token}` : "鉴权：无需鉴权（仅监听本机回环地址）",
+      "",
+      "客户端配置文件 JSON：",
+      "```json",
+      configJsonText,
+      "```",
+      "",
+      "## 2. 工具调用规范",
+      instructions || "连接后使用 MCP 工具列表中的 parse_share、download_share、list_accounts 等工具；先 parse_share 拿 parseId，再用 download_share 下载。",
+    ].join("\n");
+  };
+
+  const copyAiOnboarding = async () => {
+    const ok = await copyText(buildAiOnboardingText());
+    if (ok) toast("success", "已复制「连接配置 + 接入规范」，直接发给 AI 或粘贴到自定义指令即可");
+    else toast("warning", "复制失败，请手动选择文本复制");
+  };
+
+  const isOpenCodeTab = client === "opencode" || client === "opencodeStdio";
 
   return (
     <div className="page-wrap mcp-page">
       {/* 顶部标题区 */}
       <div className="page-head">
         <h1 className="page-title">AI · MCP 接入</h1>
-        <p className="page-sub">让 Claude、OpenCode、Cursor 等 AI 直接调用你的网盘：发链接、自动解析、下载到本机硬盘。</p>
+        <p className="page-sub">让 OpenCode、Claude、Cursor 等 AI 直接调用本机网盘：连接后规范自动注入，发链接就能下载到本机。</p>
       </div>
 
       {/* 1. 服务状态横幅 */}
@@ -92,16 +127,14 @@ export function McpCenterPage() {
                 {mcpStatus.enabled ? "运行中" : "已关闭"}
               </span>
             </div>
-            <div className="mcp-url-row mono">
-              {mcpStatus.url || "http://127.0.0.1:18923/mcp"}
-            </div>
+            <div className="mcp-url-row mono">{mcpUrl}</div>
           </div>
         </div>
         <div className="mcp-banner-right">
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            onClick={() => void copyText(mcpStatus.url || "http://127.0.0.1:18923/mcp").then(() => toast("success", "MCP 地址已复制"))}
+            onClick={() => void copyText(mcpUrl).then(() => toast("success", "MCP 地址已复制"))}
           >
             <Copy size={13} /> 复制地址
           </button>
@@ -109,7 +142,7 @@ export function McpCenterPage() {
         </div>
       </GlassCard>
 
-      {/* 2. 三步说明（纵向排版：标题一行，说明在下，绝不挤成竖条） */}
+      {/* 2. 三步说明 */}
       <div className="mcp-steps">
         {STEPS.map((s) => (
           <div key={s.num} className="mcp-step-card glass-soft">
@@ -122,7 +155,7 @@ export function McpCenterPage() {
         ))}
       </div>
 
-      {/* 3. 主区域：左配置 + 右令牌与示例话术 */}
+      {/* 3. 主区域：左客户端配置 + 右令牌与 AI 接入说明 */}
       <div className="mcp-main-grid">
         <GlassCard className="mcp-panel-card">
           <div className="mcp-card-head">
@@ -140,24 +173,31 @@ export function McpCenterPage() {
             />
           </div>
           <div className="mcp-code-box"><JsonHighlight value={configObj} /></div>
+          <div className="mcp-target-hint">{TARGET_HINTS[client]}</div>
           <div className="mcp-btn-row">
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => void copyText(JSON.stringify(configObj, null, 2)).then(() => toast("success", "配置 JSON 已复制"))}
+              className={cn("btn btn-sm", !isOpenCodeTab && "btn-primary")}
+              onClick={() => void copyText(configJsonText).then(() => toast("success", "配置 JSON 已复制"))}
             >
-              <Copy size={13} /> 复制配置
+              <Copy size={13} /> 复制配置 JSON
             </button>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <button type="button" className="btn btn-ghost btn-sm" disabled={applying} onClick={() => void applyOpenCode("project")}>
-                写入当前项目
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" disabled={applying || !backendOnline} onClick={() => void applyOpenCode("global")}>
-                <Wand2 size={13} /> {applying ? "正在写入…" : "一键写入 OpenCode 全局配置"}
-              </button>
-            </div>
+            {isOpenCodeTab && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={applying} onClick={() => void applyOpenCode("project")}>
+                  写入当前项目
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" disabled={applying || !backendOnline} onClick={() => void applyOpenCode("global")}>
+                  <Wand2 size={13} /> {applying ? "正在写入…" : "一键写入 OpenCode 全局配置"}
+                </button>
+              </div>
+            )}
           </div>
-          <div className="mcp-foot-note">写入后请重开 OpenCode 会话，或在 OpenCode 内输入 <code>/mcps</code> 查看连接状态。</div>
+          <div className="mcp-foot-note">
+            {isOpenCodeTab
+              ? "OpenCode 官方规范：写入后自动热加载，无需重启；在 OpenCode 会话中输入 /mcps 或 /reload 即可查看 plumedrive 连接状态。"
+              : "将上方 mcpServers JSON 合并进对应客户端配置文件后保存；连接成功后 AI 会自动获得下方使用规范。"}
+          </div>
         </GlassCard>
 
         <div className="mcp-side-col">
@@ -181,35 +221,38 @@ export function McpCenterPage() {
             </div>
           </GlassCard>
 
-          <GlassCard className="mcp-panel-card mcp-prompts-card">
+          <GlassCard className="mcp-panel-card">
             <div className="mcp-card-head">
-              <span className="mcp-card-title"><Sparkles size={15} /> 直接复制给 AI 的示例话术</span>
+              <span className="mcp-card-title"><FileCode2 size={15} /> AI 接入说明与工具规范</span>
+              <span className="mcp-state-tag on">自动注入</span>
             </div>
-            <div className="mcp-prompt-list">
-              {PROMPTS.map((p, i) => (
-                <div key={i} className="mcp-prompt-row">
-                  <span>{p}</span>
-                  <button type="button" className="icon-btn shrink-0" title="复制这条话术" onClick={() => void copyText(p).then(() => toast("success", "示例话术已复制"))}>
-                    <Copy size={13} />
-                  </button>
-                </div>
-              ))}
+            <p className="mcp-muted-text" style={{ marginBottom: 8 }}>
+              以下规范已写入 MCP 标准 <code>instructions</code>，AI 连接时自动读取，无需手写提示词。
+            </p>
+            <div className="mcp-instructions-box">
+              <pre>{instructions || "正在加载 MCP 规范…"}</pre>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" style={{ width: "100%", marginTop: 12, justifyContent: "center" }} onClick={() => void copyAiOnboarding()}>
+              <Copy size={13} /> 复制「连接配置 + 接入规范」给 AI
+            </button>
+            <div className="mcp-foot-note" style={{ marginTop: 8 }}>
+              用于不支持自动读取 instructions 的客户端：复制后可粘贴到 AI 的「自定义指令 / System Prompt」或直接发给 AI。
             </div>
           </GlassCard>
         </div>
       </div>
 
-      {/* 4. 底部：工具清单 + 调用日志（干净两栏，无砖块感） */}
+      {/* 4. 底部：工具清单 + 调用日志 */}
       <div className="mcp-bottom-grid">
         <GlassCard className="mcp-panel-card">
           <div className="mcp-card-head">
             <span className="mcp-card-title">已暴露给 AI 的 MCP 工具</span>
-            <span className="mcp-muted-text">{mcpStatus.tools?.length || 14} 个</span>
+            <span className="mcp-muted-text" style={{ marginBottom: 0 }}>{mcpStatus.tools?.length || 14} 个</span>
           </div>
           <div className="mcp-tools-grid">
             {(mcpStatus.tools || []).map((t) => (
               <div key={t.name} className="mcp-tool-item">
-                <div className="mcp-tool-code">plumedrive_{t.name}</div>
+                <div className="mcp-tool-code">{t.name}</div>
                 <div className="mcp-tool-desc" title={t.description}>{t.description}</div>
               </div>
             ))}

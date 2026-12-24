@@ -685,8 +685,8 @@ export function AddAccountModal({ onConnected }: Props) {
                       )}
 
                       {/* 备注名称 */}
-                      <div style={{ marginTop: 18, display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-                        <div className="field" style={{ flex: 1, minWidth: 200 }}>
+                      <div style={{ marginTop: 16 }}>
+                        <div className="field" style={{ width: "100%" }}>
                           <label className="field-label" htmlFor="acc-label">
                             备注名称 <span style={{ color: "var(--text-3)", fontWeight: 500 }}>（可选，方便区分多个账号）</span>
                           </label>
@@ -699,15 +699,6 @@ export function AddAccountModal({ onConnected }: Props) {
                             onChange={(e) => setLabel(e.target.value)}
                           />
                         </div>
-                        {!isStructured && (
-                          <div style={{ display: "flex", gap: 4, paddingBottom: 2 }}>
-                            {meta.cookieSuccessKeys.slice(0, 3).map((k) => (
-                              <span key={k} className="pill sm gray mono" title="登录成功的凭证会包含该字段">
-                                {k}
-                              </span>
-                            ))}
-                          </div>
-                        )}
                       </div>
 
                       {/* 登录方式 Tabs */}

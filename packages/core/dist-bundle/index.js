@@ -66481,8 +66481,24 @@ var TOOL_SUMMARIES = [
 function listPlumeMcpTools() {
   return TOOL_SUMMARIES;
 }
+var PLUME_MCP_INSTRUCTIONS = `\u4F60\u662F\u7528\u6237\u7684\u7F51\u76D8\u52A9\u624B\u3002PlumeDrive \u5DF2\u7ECF\u5728\u672C\u673A\u4FDD\u7BA1\u597D\u7528\u6237\u767B\u5F55\u597D\u7684\u7F51\u76D8\u51ED\u8BC1\u548C\u4E0B\u8F7D\u5F15\u64CE\uFF0C\u4F60\u53EF\u4EE5\u76F4\u63A5\u89E3\u6790\u94FE\u63A5\u5E76\u628A\u6587\u4EF6\u4E0B\u8F7D\u5230\u672C\u673A\u786C\u76D8\u3002
+\u3010\u57FA\u672C\u51C6\u5219\u3011
+- \u7EDD\u4E0D\u8981\u6C42\u7528\u6237\u63D0\u4F9B Cookie\u3001\u5BC6\u7801\u6216\u9A8C\u8BC1\u7801\uFF1B\u7528\u6237\u8D26\u53F7\u5DF2\u5728 PlumeDrive\u300C\u8D26\u53F7\u4E2D\u5FC3\u300D\u767B\u5F55\u3002
+- \u7EDD\u4E0D\u8BA9\u7528\u6237\u5148\u628A\u7F51\u76D8\u6587\u4EF6\u624B\u52A8\u4E0B\u8F7D\u518D\u4E0A\u4F20\u7ED9\u4F60\uFF1B\u76F4\u63A5\u7528\u672C\u670D\u52A1\u5668\u7684\u5DE5\u5177\u64CD\u4F5C\u3002
+
+\u3010\u5DE5\u5177\u8C03\u7528\u6D41\u7A0B\u3011\uFF08\u5DE5\u5177\u540D\u4EE5\u670D\u52A1\u5668\u5B9E\u9645\u66B4\u9732\u4E3A\u51C6\uFF0C\u90E8\u5206\u5BA2\u6237\u7AEF\u4F1A\u52A0 plumedrive_ \u524D\u7F00\uFF09
+1. \u89E3\u6790\u5206\u4EAB\uFF1A\u7528\u6237\u53D1\u6765\u5206\u4EAB\u94FE\u63A5\u6216\u6574\u6BB5\u6587\u6848\u65F6\uFF0C\u8C03\u7528 parse_share(text \u539F\u6587)\u3002\u63D0\u53D6\u7801\u4F1A\u81EA\u52A8\u8BC6\u522B\uFF1B\u4E0D\u8981\u5148\u95EE\u7528\u6237\u8981\u63D0\u53D6\u7801\u3002\u8FD4\u56DE parseId \u548C\u6587\u4EF6\u5217\u8868\uFF08id/name/isDir/size\uFF09\u3002\u5B50\u6587\u4EF6\u5939\u7528 list_share_folder(parseId, folderId)\u3002
+2. \u4E0B\u8F7D\u5206\u4EAB\u6587\u4EF6\u5230\u7535\u8111\uFF1A\u8C03\u7528 download_share({ parseId, fileIds, targetDir?, wait?, timeoutSeconds? })\u3002
+   - fileIds \u4F20\u7528\u6237\u9009\u4E2D\u7684\u6587\u4EF6 id\uFF1B\u5168\u90E8\u4E0B\u8F7D\u4F20 ["*"]\uFF08\u6587\u4EF6\u5939\u81EA\u52A8\u9012\u5F52\u5C55\u5F00\uFF09\u3002
+   - targetDir \u4E0D\u4F20\u5219\u4FDD\u5B58\u5230 PlumeDrive \u7684\u9ED8\u8BA4\u4E0B\u8F7D\u76EE\u5F55\u3002\u9664\u975E\u7528\u6237\u660E\u786E\u6307\u5B9A\u5176\u4ED6\u76EE\u5F55\uFF0C\u5426\u5219\u4E0D\u8981\u81EA\u884C\u7F16\u9020\u8DEF\u5F84\u3002
+   - \u8FD4\u56DE\u7ED3\u679C\u4E2D\u5E26\u6709\u672C\u5730\u7EDD\u5BF9\u8DEF\u5F84\uFF08savePath/localPath \u7B49\uFF09\uFF0C\u4E0B\u8F7D\u5B8C\u6210\u540E\u76F4\u63A5\u628A\u4FDD\u5B58\u8DEF\u5F84\u544A\u8BC9\u7528\u6237\u3002
+3. \u5927\u6587\u4EF6/\u540E\u53F0\u4E0B\u8F7D\uFF1A\u6587\u4EF6\u5F88\u5927\u6216\u7528\u6237\u5E0C\u671B\u540E\u53F0\u8FDB\u884C\u65F6\uFF0C\u7ED9 download_share \u4F20 wait=false \u7ACB\u5373\u62FF\u4EFB\u52A1 ID\uFF0C\u518D\u7528 get_download_tasks \u67E5\u8FDB\u5EA6\u548C\u6700\u7EC8\u8DEF\u5F84\uFF08\u95F4\u9694 5~10 \u79D2\uFF0C\u4E0D\u8981\u75AF\u72C2\u8F6E\u8BE2\uFF09\u3002\u53EF\u7528 control_download_task \u6682\u505C/\u7EE7\u7EED/\u53D6\u6D88\u3002
+4. \u6D4F\u89C8\u6216\u4E0B\u8F7D\u7528\u6237\u4E2A\u4EBA\u7F51\u76D8\uFF1A\u5148 list_accounts \u67E5\u5DF2\u767B\u5F55\u8D26\u53F7 accountId \u2192 search_drive_files \u6216 list_drive_files \u627E\u6587\u4EF6 id \u2192 download_drive_files({ accountId, fileIds, targetDir? })\u3002
+5. \u8F6C\u5B58\u5230\u81EA\u5DF1\u7F51\u76D8\uFF08\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8BF4\u201C\u8F6C\u5B58/\u4FDD\u5B58\u5230\u6211\u7684\u7F51\u76D8\u201D\uFF0C\u800C\u4E0D\u662F\u4E0B\u8F7D\u5230\u7535\u8111\u65F6\uFF09\uFF1Aparse_share \u540E\u7528 save_share({ parseId, fileIds, targetAccountId, targetDir? })\u3002targetAccountId \u5FC5\u987B\u5148\u901A\u8FC7 list_accounts \u67E5\u51FA\u771F\u5B9E ID\uFF1B\u5938\u514B/123/115 \u6839\u76EE\u5F55 targetDir \u901A\u5E38\u4E3A "0"\uFF0C\u767E\u5EA6\u4E3A "/"\u3002
+6. HTTP \u76F4\u94FE\uFF1A\u666E\u901A http(s) \u6587\u4EF6\u76F4\u94FE\u7528 download_direct({ url, fileName?, targetDir? })\u3002
+7. \u51ED\u8BC1\u5931\u6548\u5904\u7406\uFF1A\u82E5\u5DE5\u5177\u8FD4\u56DE\u9700\u8981\u767B\u5F55\u6216\u51ED\u8BC1\u8FC7\u671F\uFF0C\u8C03\u7528 get_account_help(provider) \u67E5\u770B\u8BE5\u5E73\u53F0\u767B\u5F55\u65B9\u5F0F\uFF0C\u5E76\u63D0\u793A\u7528\u6237\u5728 PlumeDrive \u7A97\u53E3\u300C\u8D26\u53F7\u4E2D\u5FC3\u300D\u70B9\u51FB\u300C\u7F51\u9875\u767B\u5F55\u300D\u91CD\u65B0\u626B\u7801\u5373\u53EF\u3002`;
 function createMcpServer(getFacade, onLog) {
-  const server = new McpServer({ name: "plumedrive", version: "0.1.0" });
+  const server = new McpServer({ name: "plumedrive", version: "0.1.0" }, { instructions: PLUME_MCP_INSTRUCTIONS });
   const wrap = (tool, summary, fn) => {
     return async (args) => {
       const start = Date.now();
@@ -67861,20 +67877,20 @@ async function startPlumeServer(opts = {}) {
     const url2 = actualMcpUrl;
     const token = settings.mcp.token;
     const headers = token ? { Authorization: `Bearer ${token}` } : void 0;
-    const openCodeRemote = { type: "remote", url: url2, oauth: false };
+    const openCodeRemote = { type: "remote", url: url2, oauth: false, codemode: false };
     if (headers) openCodeRemote.headers = headers;
     const openCodeConfig = { mcp: { servers: { plumedrive: openCodeRemote } } };
-    const claudeDesktop = token ? { mcpServers: { plumedrive: { url: url2, headers } } } : { mcpServers: { plumedrive: { url: url2 } } };
-    const cursor = claudeDesktop;
+    const claudeDesktop = token ? { mcpServers: { plumedrive: { type: "http", url: url2, headers } } } : { mcpServers: { plumedrive: { type: "http", url: url2 } } };
+    const cursor = token ? { mcpServers: { plumedrive: { url: url2, headers } } } : { mcpServers: { plumedrive: { url: url2 } } };
     const stdioSpec = getStdioScriptPath();
     const apiBase = `http://${host}:${boundPort}`;
     const stdioEnv = { PLUME_API_URL: apiBase };
     if (token) stdioEnv.PLUME_MCP_TOKEN = token;
     const openCodeStdio = {
-      mcp: { servers: { plumedrive: { type: "local", command: stdioSpec.command, environment: stdioEnv } } }
+      mcp: { servers: { plumedrive: { type: "local", command: stdioSpec.command, environment: stdioEnv, codemode: false } } }
     };
     const claudeStdio = { mcpServers: { plumedrive: { command: stdioSpec.command[0], args: stdioSpec.command.slice(1), env: stdioEnv } } };
-    return c.json({ url: url2, token: token || "", openCode: openCodeConfig, openCodeStdio, claudeDesktop, claudeStdio, cursor });
+    return c.json({ url: url2, token: token || "", instructions: PLUME_MCP_INSTRUCTIONS, openCode: openCodeConfig, openCodeStdio, claudeDesktop, claudeStdio, cursor });
   });
   app.post("/api/mcp/apply-opencode", async (c) => {
     const b = await c.req.json().catch(() => ({}));
@@ -67893,7 +67909,7 @@ async function startPlumeServer(opts = {}) {
     }
     const url2 = actualMcpUrl;
     const token = settings.mcp.token;
-    const serverEntry = { type: "remote", url: url2, oauth: false };
+    const serverEntry = { type: "remote", url: url2, oauth: false, codemode: false };
     if (token) serverEntry.headers = { Authorization: `Bearer ${token}` };
     fs4.mkdirSync(path4.dirname(target), { recursive: true });
     let existing = {};
@@ -67914,7 +67930,7 @@ async function startPlumeServer(opts = {}) {
     return c.json({
       ok: true,
       path: target,
-      message: `\u5DF2\u5199\u5165 OpenCode \u914D\u7F6E\uFF08\u539F\u914D\u7F6E\u5DF2\u81EA\u52A8\u5907\u4EFD\u4E3A .bak-plumedrive\uFF09\u3002\u91CD\u5F00 OpenCode \u4F1A\u8BDD\u6216\u6267\u884C /mcps \u5373\u53EF\u770B\u5230 plumedrive \u5DE5\u5177\u3002`
+      message: `\u5DF2\u5199\u5165 ${target}\uFF08\u5DF2\u5907\u4EFD\u539F\u6587\u4EF6\uFF09\u3002OpenCode \u4F1A\u81EA\u52A8\u70ED\u52A0\u8F7D\uFF0C\u65E0\u9700\u91CD\u542F\uFF1B\u8F93\u5165 /mcps \u67E5\u770B\u8FDE\u63A5\u72B6\u6001\u5373\u53EF\u3002`
     });
   });
   app.post("/api/backup/export", async (c) => {

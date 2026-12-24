@@ -246,25 +246,27 @@ export function Sidebar() {
           </div>
         ) : (
           <div className="sidebar-foot-row">
+            {getDesktop() && (
+              <button
+                type="button"
+                className="link-btn"
+                style={{ fontSize: 11.5, whiteSpace: "nowrap" }}
+                onClick={() => void openDownloadDir()}
+                title="在资源管理器中打开下载目录"
+              >
+                <FolderOpen size={12} />
+                打开文件夹
+              </button>
+            )}
             <button
               type="button"
               className="link-btn"
-              style={{ fontSize: 11.5 }}
-              onClick={() => void openDownloadDir()}
-              title={getDesktop() ? "在资源管理器中打开下载目录" : "复制下载目录路径"}
+              style={{ fontSize: 11.5, whiteSpace: "nowrap", marginLeft: getDesktop() ? "auto" : undefined }}
+              onClick={() => void copyText(settings.downloadDir).then(() => toast("success", "下载目录路径已复制"))}
+              title="复制默认下载目录完整路径"
             >
-              <FolderOpen size={12} />
-              {getDesktop() ? "打开文件夹" : "复制路径"}
+              复制路径
             </button>
-            <span
-              className="pill sm"
-              style={{ cursor: "pointer" }}
-              onClick={() => navigate("mcp")}
-              title={mcpStatus.enabled ? "MCP 服务运行中，点击查看" : "MCP 服务已关闭，点击配置"}
-            >
-              <span className={cn("dot", mcpStatus.enabled ? "green pulse" : "gray")} />
-              MCP {mcpStatus.enabled ? `${settings.mcp.port}` : "关闭"}
-            </span>
           </div>
         )}
         {!backendOnline && (
