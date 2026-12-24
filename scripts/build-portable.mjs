@@ -30,6 +30,8 @@ execFileSync("pnpm.cmd", ["--filter", "@plumedrive/desktop", "build"], { stdio: 
 
 const outRoot = path.join(root, "release");
 fs.mkdirSync(outRoot, { recursive: true });
+// 清理历史遗留的旧命名便携目录，避免误点旧图标版本
+try { fs.rmSync(path.join(outRoot, "PlumeDrive-Portable"), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
 const stagingDir = path.join(outRoot, `.stage-${Date.now().toString(36)}`);
 fs.mkdirSync(stagingDir, { recursive: true });
 
