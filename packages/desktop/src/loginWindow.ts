@@ -146,38 +146,28 @@ async function attachLocalStorageToken(win: BrowserWindow | null | undefined, pr
   try {
     const token = await win.webContents.executeJavaScript(`(() => {
       try {
-        const clean = (raw) => {
-          if (typeof raw !== 'string') return '';
-          let t = raw.trim();
-          if (t.startsWith('{') || (t.startsWith('"') && t.endsWith('"'))) {
-            try {
-              const p = JSON.parse(t);
-              if (typeof p === 'string') t = p;
-              else if (p && typeof p === 'object') t = p.authorToken || p.token || p.accessToken || '';
-            } catch (_) {}
-          }
-          t = String(t || '').trim().replace(/^Bearer\\s+/i, '').replace(/^"|"$/g, '');
-          return t;
+        const found = [];
+        const jwtRe = /eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{6,}/g;
+        const pushAll = (raw) => {
+          if (typeof raw !== 'string' || !raw) return;
+          const m = raw.match(jwtRe);
+          if (m) for (const t of m) if (t.length > 100 && !found.includes(t)) found.push(t);
+          const plain = raw.trim().replace(/^"|"$/g, '').replace(/^Bearer\\s+/i, '');
+          if (plain.length > 40 && !/[\\r\\n]/.test(plain) && !found.includes(plain)) found.push(plain);
         };
-        const keys = [];
-        for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
-        const ordered = [];
-        for (const k of ['authorToken', 'token', 'accessToken', 'access_token', 'authorization']) {
-          const v = localStorage.getItem(k); if (v) ordered.push(v);
+        // 1) 优先精确读取 authorToken / token
+        try { pushAll(localStorage.getItem('authorToken') || ''); } catch (_) {}
+        try { pushAll(localStorage.getItem('token') || ''); } catch (_) {}
+        // 2) 全量扫描 localStorage 与 sessionStorage 的所有值（覆盖嵌套 JSON、任意键名）
+        for (const store of [localStorage, sessionStorage]) {
+          try {
+            for (let i = 0; i < store.length; i++) pushAll(store.getItem(store.key(i)) || '');
+          } catch (_) {}
         }
-        for (const k of keys) {
-          if (k && /token/i.test(k) && !ordered.includes(localStorage.getItem(k) || '')) ordered.push(localStorage.getItem(k));
-        }
-        for (const raw of ordered) {
-          const t = clean(raw);
-          if (t.length > 60 && t.split('.').length === 3) return t;
-        }
-        for (const raw of ordered) {
-          const t = clean(raw);
-          if (t.length > 40 && !t.startsWith('{') && !/[\\r\\n]/.test(t)) return t;
-        }
-      } catch (_) {}
-      return '';
+        // 优先返回标准 JWT 形态的第一枚 token（authorToken 排最前则最先被找到）
+        const jwts = found.filter(t => t.split('.').length === 3 && t.length > 100);
+        return jwts[0] || found[0] || '';
+      } catch (_) { return ''; }
     })()`, true);
     if (typeof token === "string" && token.trim().length > 40) {
       col.token = token.trim();
@@ -413,7 +403,8 @@ function computeChildPosition(parent: BrowserWindow | null | undefined, width: n
 function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult> {
   return new Promise<LoginSessionResult>((resolve) => {
     const preloadPath = path.join(__dirname, "loginPreload.js");
-    const partition = `persist:plume-login-${params.provider}-${Date.now()}`;
+    // 使用固定持久分区：关闭窗口或重开软件后 123 等网页登录态仍保留，下次登录无需重复扫码
+    const partition = `persist:plume-login-${params.provider}`;
     const ses = session.fromPartition(partition);
     ses.setUserAgent(USER_AGENT);
 
@@ -465,12 +456,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       }
       tracked.clear();
       resolve(result);
-      // 延迟清空本次登录的隔离会话 Cookie，避免凭证明文长期滞留在本地磁盘分区中
-      setTimeout(() => {
-        void ses
-          .clearStorageData({ storages: ["cookies", "localstorage", "indexdb", "cachestorage", "serviceworkers"] })
-          .catch(() => undefined);
-      }, 200);
+      // 持久分区保留网页登录态（存于本机用户配置目录），仅在内存中释放窗口引用，便于下次免扫码续用
     }
 
     function finishTimeout(): void {
@@ -505,7 +491,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         }
         // 后端校验失败：窗口保持打开，提示错误摘要，允许用户继续操作或再次点击「完成并导入」重试
         failedSig = col.successSig || null;
-        pushStatus(`导入失败：${shorten(res.message, 44)}`, "error");
+        pushStatus(`导入失败：${shorten(res.message, 110)}`, "error");
       } catch (e: any) {
         if (settled) return;
         failedSig = col.successSig || null;

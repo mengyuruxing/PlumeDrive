@@ -12,7 +12,9 @@ import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./base.j
 const WEB_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36";
 const DART_UA = "Dart/3.12 (dart:io)";
-const API_BASE = "https://yun.123pan.com";
+const API_BASE = "https://yun.123pan.cn";
+/** 123 风控要求设备指纹 loginuuid 为 32 位十六进制且同一设备长期固定（不能每次请求随机生成带横线的 UUID） */
+const DEVICE_UUID = randomUUID().replace(/-/g, "").toLowerCase();
 const DOWNLOAD_HOSTS = ["https://www.123865.com", "https://yun.123pan.com"];
 const DOWNLOAD_REFERER = "https://www.123pan.com/";
 const SIGN_TABLE = "adefghlmyijnopkqrstubcvwsz";
@@ -91,7 +93,13 @@ function baseAuthHeaders(ctx: AdapterContext, extra?: Record<string, string>): R
     Accept: "application/json, text/plain, */*",
     ...extra,
   };
-  if (cookie) headers.Cookie = cookie;
+  if (cookie || token) {
+    // 123 部分网关校验 Cookie 中的 token，携带冗余 token Cookie 与 Bearer 头双保险
+    const baseCk = cookie || "";
+    headers.Cookie = token && !/(?:^|;\s*)token=/i.test(baseCk)
+      ? `${baseCk ? baseCk + "; " : ""}token=${token}`
+      : baseCk;
+  }
   if (token) headers.authorization = `Bearer ${token}`;
   return headers;
 }
@@ -100,7 +108,7 @@ function signedHeaders(ctx: AdapterContext, path: string, platform = "web", appV
   return baseAuthHeaders(ctx, {
     platform,
     "app-version": appVersion,
-    loginuuid: randomUUID(),
+    loginuuid: DEVICE_UUID,
     ...makeSign(path),
   });
 }
@@ -523,35 +531,72 @@ export class Pan123Adapter implements NetdiskAdapter {
   };
 
   async validateAccount(ctx: AdapterContext): Promise<{ ok: boolean; nickname?: string; avatar?: string; message?: string }> {
-    if (!getCookie(ctx) && !getToken(ctx)) {
-      return { ok: false, message: "未找到 123 云盘 Cookie 或 Token，请先登录。" };
+    const token = getToken(ctx);
+    if (!token && !getCookie(ctx)) {
+      return { ok: false, message: "未找到 123 云盘的 authorToken，请先登录（本工具会自动读取 localStorage 中的 authorToken）。" };
     }
-    const urls = [
-      { url: `${API_BASE}/b/api/user/info`, path: "/b/api/user/info" },
-      { url: "https://www.123pan.com/api/user/info", path: "/api/user/info" },
-    ];
-    let lastMessage = "123 云盘登录态校验失败，请重新登录或更新 Cookie。";
-    for (const target of urls) {
+    if (!token) {
+      return { ok: false, message: "已抓取到 Cookie，但 123 个人盘接口需要 localStorage 中的 authorToken 才能通过鉴权，请使用网页登录方式。" };
+    }
+
+    const path = "/b/api/user/info";
+    const attempts: Array<{ url: string; headers: Record<string, string> }> = [];
+    // 方式 1：YunX 文档主域 yun.123pan.cn + auth-key/auth-value 签名 + Bearer + Origin/Referer
+    const h1 = signedHeaders(ctx, path);
+    h1.Origin = "https://yun.123pan.cn";
+    h1.Referer = "https://yun.123pan.cn/";
+    attempts.push({ url: `https://yun.123pan.cn${path}`, headers: h1 });
+    // 方式 2：OpenList 验证方式 yun.123pan.com + origin/referer + Bearer（不强带签名头）
+    const h2 = baseAuthHeaders(ctx, {
+      platform: "web",
+      "app-version": "3",
+      loginuuid: DEVICE_UUID,
+      Origin: "https://yun.123pan.com",
+      Referer: "https://yun.123pan.com/",
+    });
+    attempts.push({ url: `https://yun.123pan.com${path}`, headers: h2 });
+    // 方式 3：yun.123pan.com 也走签名头
+    const h3 = signedHeaders(ctx, path);
+    h3.Origin = "https://yun.123pan.com";
+    h3.Referer = "https://yun.123pan.com/";
+    attempts.push({ url: `https://yun.123pan.com${path}`, headers: h3 });
+    // 方式 4：www.123pan.com 网页同源接口（平台 /api/user/info 无 /b 前缀）
+    const h4 = baseAuthHeaders(ctx, {
+      platform: "web",
+      "app-version": "3",
+      Origin: "https://www.123pan.com",
+      Referer: "https://www.123pan.com/",
+    });
+    attempts.push({ url: "https://www.123pan.com/api/user/info", headers: h4 });
+
+    const failures: string[] = [];
+    for (const target of attempts) {
       try {
-        const headers = signedHeaders(ctx, target.path);
-        headers.Referer = "https://www.123pan.com/";
-        const res = await ctx.http.request<any>(target.url, { headers, timeoutMs: 12000, responseType: "json" });
+        const res = await ctx.http.request<any>(target.url, { headers: target.headers, timeoutMs: 12000, responseType: "json" });
         const json = res.data;
+        const host = new URL(target.url).host;
         if (res.ok && json && Number(json.code) === 0) {
           const d = json.data || {};
-          const nickname = d.Nickname || d.nickname || d.Username || undefined;
-          const avatar = d.Avatar || d.avatar || d.HeadImg || undefined;
-          return { ok: true, ...(nickname ? { nickname } : {}), ...(avatar ? { avatar } : {}) };
+          const hasUser = Boolean(
+            (d && typeof d === "object") &&
+            (d.Nickname || d.nickname || d.Username || d.UserId || d.userID || d.userId || d.SpacePermanent !== undefined || Object.keys(d).length > 0),
+          );
+          if (hasUser) {
+            const nickname = d.Nickname || d.nickname || d.Username || undefined;
+            const avatar = d.Avatar || d.avatar || d.HeadImg || undefined;
+            return { ok: true, ...(nickname ? { nickname } : {}), ...(avatar ? { avatar } : {}) };
+          }
+          failures.push(`${host}:返回空用户数据`);
+          continue;
         }
-        const msg = typeof json?.message === "string" ? json.message : "";
-        if (msg && !isAuthErrorCode(json ? Number(json.code) : undefined, msg)) {
-          lastMessage = `123 云盘验证未通过：${msg}`;
-        }
-      } catch {
-        // 尝试下一个域名
+        const code = json?.code ?? res.status;
+        const msg = (json?.message || json?.msg || "响应非 JSON").toString().slice(0, 40);
+        failures.push(`${host} code=${code} ${msg}`);
+      } catch (e: any) {
+        failures.push(`网络异常 ${String(e?.message || e).slice(0, 36)}`);
       }
     }
-    return { ok: false, message: lastMessage };
+    return { ok: false, message: `123 登录态校验未通过：${failures.slice(0, 3).join(" | ")}` };
   }
 
   async parseShare(

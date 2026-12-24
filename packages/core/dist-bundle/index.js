@@ -32156,7 +32156,10 @@ function baseAuthHeaders(ctx, extra) {
     Accept: "application/json, text/plain, */*",
     ...extra
   };
-  if (cookie) headers.Cookie = cookie;
+  if (cookie || token) {
+    const baseCk = cookie || "";
+    headers.Cookie = token && !/(?:^|;\s*)token=/i.test(baseCk) ? `${baseCk ? baseCk + "; " : ""}token=${token}` : baseCk;
+  }
   if (token) headers.authorization = `Bearer ${token}`;
   return headers;
 }
@@ -32164,7 +32167,7 @@ function signedHeaders(ctx, path5, platform = "web", appVersion = "3") {
   return baseAuthHeaders(ctx, {
     platform,
     "app-version": appVersion,
-    loginuuid: randomUUID(),
+    loginuuid: DEVICE_UUID,
     ...makeSign(path5)
   });
 }
@@ -32515,7 +32518,7 @@ async function expandNonDirItems(ctx, context, items) {
   }
   return out;
 }
-var import_undici2, WEB_UA, DART_UA, API_BASE, DOWNLOAD_HOSTS, DOWNLOAD_REFERER, SIGN_TABLE, CRC_TABLE, Pan123Adapter;
+var import_undici2, WEB_UA, DART_UA, API_BASE, DEVICE_UUID, DOWNLOAD_HOSTS, DOWNLOAD_REFERER, SIGN_TABLE, CRC_TABLE, Pan123Adapter;
 var init_pan123 = __esm({
   "packages/core/src/adapters/pan123.ts"() {
     "use strict";
@@ -32523,7 +32526,8 @@ var init_pan123 = __esm({
     init_base();
     WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36";
     DART_UA = "Dart/3.12 (dart:io)";
-    API_BASE = "https://yun.123pan.com";
+    API_BASE = "https://yun.123pan.cn";
+    DEVICE_UUID = randomUUID().replace(/-/g, "").toLowerCase();
     DOWNLOAD_HOSTS = ["https://www.123865.com", "https://yun.123pan.com"];
     DOWNLOAD_REFERER = "https://www.123pan.com/";
     SIGN_TABLE = "adefghlmyijnopkqrstubcvwsz";
@@ -32569,34 +32573,65 @@ var init_pan123 = __esm({
         riskNote: "123 \u4E91\u76D8\u4E0B\u8F7D\u76F4\u94FE\u4E0E\u8D26\u53F7\u7ED1\u5B9A\uFF0C\u5206\u4EAB\u5927\u6587\u4EF6\u53EF\u80FD\u53D7\u8D26\u53F7\u6BCF\u6708\u514D\u767B\u5F55\u6D41\u91CF\u989D\u5EA6\u9650\u5236\u3002"
       };
       async validateAccount(ctx) {
-        if (!getCookie(ctx) && !getToken(ctx)) {
-          return { ok: false, message: "\u672A\u627E\u5230 123 \u4E91\u76D8 Cookie \u6216 Token\uFF0C\u8BF7\u5148\u767B\u5F55\u3002" };
+        const token = getToken(ctx);
+        if (!token && !getCookie(ctx)) {
+          return { ok: false, message: "\u672A\u627E\u5230 123 \u4E91\u76D8\u7684 authorToken\uFF0C\u8BF7\u5148\u767B\u5F55\uFF08\u672C\u5DE5\u5177\u4F1A\u81EA\u52A8\u8BFB\u53D6 localStorage \u4E2D\u7684 authorToken\uFF09\u3002" };
         }
-        const urls = [
-          { url: `${API_BASE}/b/api/user/info`, path: "/b/api/user/info" },
-          { url: "https://www.123pan.com/api/user/info", path: "/api/user/info" }
-        ];
-        let lastMessage = "123 \u4E91\u76D8\u767B\u5F55\u6001\u6821\u9A8C\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u6216\u66F4\u65B0 Cookie\u3002";
-        for (const target of urls) {
+        if (!token) {
+          return { ok: false, message: "\u5DF2\u6293\u53D6\u5230 Cookie\uFF0C\u4F46 123 \u4E2A\u4EBA\u76D8\u63A5\u53E3\u9700\u8981 localStorage \u4E2D\u7684 authorToken \u624D\u80FD\u901A\u8FC7\u9274\u6743\uFF0C\u8BF7\u4F7F\u7528\u7F51\u9875\u767B\u5F55\u65B9\u5F0F\u3002" };
+        }
+        const path5 = "/b/api/user/info";
+        const attempts = [];
+        const h1 = signedHeaders(ctx, path5);
+        h1.Origin = "https://yun.123pan.cn";
+        h1.Referer = "https://yun.123pan.cn/";
+        attempts.push({ url: `https://yun.123pan.cn${path5}`, headers: h1 });
+        const h2 = baseAuthHeaders(ctx, {
+          platform: "web",
+          "app-version": "3",
+          loginuuid: DEVICE_UUID,
+          Origin: "https://yun.123pan.com",
+          Referer: "https://yun.123pan.com/"
+        });
+        attempts.push({ url: `https://yun.123pan.com${path5}`, headers: h2 });
+        const h3 = signedHeaders(ctx, path5);
+        h3.Origin = "https://yun.123pan.com";
+        h3.Referer = "https://yun.123pan.com/";
+        attempts.push({ url: `https://yun.123pan.com${path5}`, headers: h3 });
+        const h4 = baseAuthHeaders(ctx, {
+          platform: "web",
+          "app-version": "3",
+          Origin: "https://www.123pan.com",
+          Referer: "https://www.123pan.com/"
+        });
+        attempts.push({ url: "https://www.123pan.com/api/user/info", headers: h4 });
+        const failures = [];
+        for (const target of attempts) {
           try {
-            const headers = signedHeaders(ctx, target.path);
-            headers.Referer = "https://www.123pan.com/";
-            const res = await ctx.http.request(target.url, { headers, timeoutMs: 12e3, responseType: "json" });
+            const res = await ctx.http.request(target.url, { headers: target.headers, timeoutMs: 12e3, responseType: "json" });
             const json3 = res.data;
+            const host = new URL(target.url).host;
             if (res.ok && json3 && Number(json3.code) === 0) {
               const d = json3.data || {};
-              const nickname = d.Nickname || d.nickname || d.Username || void 0;
-              const avatar = d.Avatar || d.avatar || d.HeadImg || void 0;
-              return { ok: true, ...nickname ? { nickname } : {}, ...avatar ? { avatar } : {} };
+              const hasUser = Boolean(
+                d && typeof d === "object" && (d.Nickname || d.nickname || d.Username || d.UserId || d.userID || d.userId || d.SpacePermanent !== void 0 || Object.keys(d).length > 0)
+              );
+              if (hasUser) {
+                const nickname = d.Nickname || d.nickname || d.Username || void 0;
+                const avatar = d.Avatar || d.avatar || d.HeadImg || void 0;
+                return { ok: true, ...nickname ? { nickname } : {}, ...avatar ? { avatar } : {} };
+              }
+              failures.push(`${host}:\u8FD4\u56DE\u7A7A\u7528\u6237\u6570\u636E`);
+              continue;
             }
-            const msg = typeof json3?.message === "string" ? json3.message : "";
-            if (msg && !isAuthErrorCode(json3 ? Number(json3.code) : void 0, msg)) {
-              lastMessage = `123 \u4E91\u76D8\u9A8C\u8BC1\u672A\u901A\u8FC7\uFF1A${msg}`;
-            }
-          } catch {
+            const code = json3?.code ?? res.status;
+            const msg = (json3?.message || json3?.msg || "\u54CD\u5E94\u975E JSON").toString().slice(0, 40);
+            failures.push(`${host} code=${code} ${msg}`);
+          } catch (e) {
+            failures.push(`\u7F51\u7EDC\u5F02\u5E38 ${String(e?.message || e).slice(0, 36)}`);
           }
         }
-        return { ok: false, message: lastMessage };
+        return { ok: false, message: `123 \u767B\u5F55\u6001\u6821\u9A8C\u672A\u901A\u8FC7\uFF1A${failures.slice(0, 3).join(" | ")}` };
       }
       async parseShare(ctx, url, pwd) {
         const { shareKey, sharePwd: urlPwd } = parseShareUrl(url);
