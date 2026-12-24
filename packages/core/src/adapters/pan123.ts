@@ -859,7 +859,8 @@ export class Pan123Adapter implements NetdiskAdapter {
     if (!getCookie(ctx) && !getToken(ctx)) {
       throw new AdapterError("AUTH_REQUIRED", "浏览 123 云盘文件需要先登录账号。");
     }
-    const parentFileId = (pathOrFolderId || "0").trim() || "0";
+    const rawParent = (pathOrFolderId || "0").trim();
+    const parentFileId = !rawParent || rawParent === "/" || rawParent === "root" || rawParent === "__root__" ? "0" : rawParent;
     const files: RemoteFile[] = [];
     for (let page = 1; page <= 20; page++) {
       const qs = new URLSearchParams({

@@ -8,7 +8,8 @@ import { DownloadManager } from "../src/downloader/manager.js";
 import { detectLinks, extractPwd, stripToShareUrl } from "../src/detector.js";
 import { Vault } from "../src/vault.js";
 import { QuarkAdapter } from "../src/adapters/quark.js";
-import { webQuerySignature } from "../src/adapters/pan123.js";
+import { webQuerySignature, Pan123Adapter } from "../src/adapters/pan123.js";
+import { LanzouAdapter } from "../src/adapters/lanzou.js";
 import type { StoredAccount } from "../src/types.js";
 
 describe("detector 链接与提取码识别", () => {
@@ -44,6 +45,73 @@ describe("123 官方网页签名算法（对齐官方 JS 测试向量）", () =>
       expect(out.key).toBe(k);
       expect(out.value).toBe(v);
     }
+  });
+});
+
+describe("下载目录参数回归：123 根目录兼容与蓝奏失效/密码页拒绝", () => {
+  it("123 listAccountFiles 把 '/' / '' / root 统一转为 '0'，不再传给接口报 ParseUint 错误", async () => {
+    const ad = new Pan123Adapter();
+    for (const rootArg of ["/", "", "root", "__root__"]) {
+      let calledUrl = "";
+      const res = await ad.listAccountFiles({
+        http: {
+          request: async (u: string) => {
+            calledUrl = u;
+            return { ok: true, status: 200, url: u, headers: {}, data: { code: 0, data: { InfoList: [], Next: -1 } } };
+          },
+        } as any,
+        account: { secret: { token: "eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjF9.fake" } } as any,
+      }, rootArg);
+      expect(res.folderId).toBe("0");
+      expect(calledUrl).toContain("parentFileId=0");
+      expect(calledUrl).not.toContain("parentFileId=%2F");
+    }
+  });
+
+  it("蓝奏返回 '文件链接失效' 或 '文件取消分享了' 时抛 SHARE_NOT_FOUND，绝不返回大小 0 的假文件", async () => {
+    for (const msg of ["文件链接失效，请获取新链接", "来晚啦...文件取消分享了"]) {
+      const ad = new LanzouAdapter();
+      (ad as any).jarFetch = async () => ({ text: `<html><head><title></title></head><body><div>${msg}</div></body></html>`, url: "https://www.lanzouw.com/iExpired123", status: 200, headers: {} });
+      const p = ad.parseShare({} as any, "https://www.lanzouw.com/iExpired123");
+      await expect(p).rejects.toMatchObject({ code: "SHARE_NOT_FOUND" });
+    }
+  });
+
+  it("蓝奏带密码单文件页未提供提取码时抛 SHARE_PWD_REQUIRED，不生成假占位项", async () => {
+    const ad = new LanzouAdapter();
+    (ad as any).jarFetch = async () => ({
+      text: '<html><head><title>说明书.pdf - 蓝奏云</title></head><body>请输入密码 <input value="" name="pwd"><input value="987654321" type="hidden" name="file"></body></html>',
+      url: "https://www.lanzouw.com/iNeedPwd999", status: 200, headers: {},
+    });
+    const p = ad.parseShare({} as any, "https://www.lanzouw.com/iNeedPwd999");
+    await expect(p).rejects.toMatchObject({ code: "SHARE_PWD_REQUIRED" });
+  });
+
+  it("蓝奏 2026 新版文件夹 data:{...}（含变量引用 t/k 与数字 lx/fid）解析正确，且不足 50 条只请求一页", async () => {
+    const ad = new LanzouAdapter();
+    const folderHtml = `<html><head><title>测试文件夹</title></head><body>
+      <script>var iblwdp = '1798129616'; var _hk8fi = 'abc123def456';</script>
+      <script>function file(){ $.ajax({ type:'post', url:'/filemoreajax.php?file=12345', data : { 'lx':2, 'fid':12345, 'uid':'99', 'puid':'puuu', 'pg':pgs, 'rep':'0', 't':iblwdp, 'k':_hk8fi, 'up':1 }, dataType:'json' }); }</script>
+      <script>/* filemoreajax */</script>
+      </body></html>`;
+    const posts: Array<Record<string, string>> = [];
+    (ad as any).jarFetch = async (_ctx: any, url: string, opts: any) => {
+      if (!opts?.fields) return { text: folderHtml, url: "https://www.lanzoum.com/bTest1234", status: 200, headers: {} };
+      posts.push(opts.fields);
+      return {
+        text: JSON.stringify({ zt: 1, info: "sucess", text: [{ id: "iAAA111", name_all: "小文件.exe", size: "1.5 M", t: 0 }] }),
+        url, status: 200, headers: {},
+      };
+    };
+    const r = await ad.parseShare({} as any, "https://lanzoui.com/bTest1234");
+    expect(r.title).toBe("测试文件夹");
+    expect(r.files).toHaveLength(1);
+    expect(r.files[0].name).toBe("小文件.exe");
+    expect(posts).toHaveLength(1); // 不足 50 条只请求一页，不再触发第 2 页报错
+    expect(posts[0].t).toBe("1798129616");
+    expect(posts[0].k).toBe("abc123def456");
+    expect(posts[0].lx).toBe("2");
+    expect(posts[0].uid).toBe("99");
   });
 });
 

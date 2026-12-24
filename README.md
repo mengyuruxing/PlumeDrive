@@ -11,8 +11,9 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 ## 给 AI 用（MCP 接入）
 
 打开「AI · MCP 接入」页，开启 MCP 服务（默认 `http://127.0.0.1:18923/mcp`）后：
-1. 点击 **「一键写入 OpenCode 配置」**（自动合并写入 `~/.config/opencode/opencode.json` 并备份原配置），重开 OpenCode 会话即可；
-2. 或者手动复制 HTTP MCP 配置 / 本地 stdio 配置到 Claude Desktop、Cursor 等任意 MCP 客户端。
+1. 点击 **「一键写入 OpenCode 全局配置」**（按 OpenCode V2 官方 `mcp.servers` 格式合并写入 `~/.config/opencode/opencode.json`、关闭 OAuth、直接暴露工具，并自动备份原文件）。**OpenCode 会自动热加载配置，无需重启**，在会话中输入 `/mcps` 或 `/reload` 即可查看连接状态；
+2. 或者切换到 OpenCode（stdio）、Claude（`type: "http"`）或 Cursor 标签，手动复制对应格式的配置 JSON 写入各客户端配置文件。
+3. **无需手写提示词**：MCP 服务在握手时通过标准 `instructions` 字段自动向 AI 下发完整工具调用规范（先 `parse_share` 拿 `parseId` 再 `download_share` 下载、`targetDir` 不传默认走软件默认下载目录、无需向用户索要 Cookie 等）。
 
 AI 可调用工具（自动带 `plumedrive_` 前缀）：
 `list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`（支持自动转存上下文、递归展开文件夹、直接下载到本机目录并返回本地路径） · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`。
@@ -48,6 +49,16 @@ pnpm dist
 ```
 
 > 若所在网络访问 GitHub 下载 Electron 二进制或访问网盘接口遇到证书校验问题（企业代理/杀毒软件根证书），请设置系统环境变量 `NODE_USE_SYSTEM_CA=1` 后重试。
+
+## 测试与下载引擎回归
+
+```bash
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝等
+pnpm build              # 构建前端、后端单文件内核与桌面壳
+pnpm test:downloads     # 18 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
+```
+
+`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，以及本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
 
 ## 安全与合规说明
 

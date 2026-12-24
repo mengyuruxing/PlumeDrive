@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  CheckCircle2, Download, Eraser, FolderOpen, Pause, Play, RotateCcw, Search, Square, Trash2,
+  Download, Eraser, ExternalLink, FolderOpen, Pause, Play, RotateCcw, Search, Trash2,
 } from "lucide-react";
 import type { DownloadTaskInfo, TaskStatus } from "../../../core/src/types";
 import { api, errorMessage } from "../api";
@@ -191,7 +191,7 @@ export function DownloadsPage() {
                         {t.status === "completed" && (
                           <>
                             <button className="btn btn-sm btn-ghost" onClick={() => void openLocal(t, false)}><FolderOpen size={13} /> 打开文件</button>
-                            <button className="icon-btn" title="打开所在文件夹" onClick={() => void openLocal(t, true)}><Square size={13} /></button>
+                            <button className="icon-btn" title="打开所在文件夹" onClick={() => void openLocal(t, true)}><ExternalLink size={14} /></button>
                           </>
                         )}
                         <button className="icon-btn" title="移除记录" onClick={() => void ctrl(t, "remove")}><Trash2 size={15} /></button>

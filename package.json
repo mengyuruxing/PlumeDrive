@@ -12,6 +12,7 @@
     "build": "pnpm --filter @plumedrive/web build && node scripts/bundle-core.mjs && pnpm --filter @plumedrive/desktop build",
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm --filter @plumedrive/core test",
+    "test:downloads": "node scripts/test-downloads-suite.cjs",
     "start": "node packages/core/dist/cli.js",
     "desktop": "node scripts/launch-desktop.mjs",
     "dist": "node scripts/build-portable.mjs"
