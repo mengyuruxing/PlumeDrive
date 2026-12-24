@@ -2,18 +2,23 @@
  * 左侧悬浮毛玻璃导航栏：品牌区 + 分组导航（layoutId 滑动胶囊）+ 底部下载目录/MCP 状态卡
  * License: AGPL-3.0-or-later
  */
+import { useState } from "react";
 import { motion } from "motion/react";
 import {
   Bot,
+  Check,
   Cloud,
   Download,
   FolderOpen,
+  FolderSearch,
   Home,
   Layers,
+  Pencil,
   ScanSearch,
   Settings2,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { useApp, type PageId } from "../store";
 import { cn, copyText, getDesktop } from "../utils";
@@ -47,7 +52,42 @@ export function Sidebar() {
     mcpStatus,
     backendOnline,
     toast,
+    saveSettings,
   } = useApp();
+
+  const [editingDir, setEditingDir] = useState(false);
+  const [dirDraft, setDirDraft] = useState("");
+  const [savingDir, setSavingDir] = useState(false);
+
+  const startEditDir = () => {
+    setDirDraft(settings.downloadDir || "");
+    setEditingDir(true);
+  };
+
+  const browseDir = async () => {
+    const desk = getDesktop();
+    if (desk?.pickDirectory) {
+      const picked = await desk.pickDirectory(dirDraft || settings.downloadDir);
+      if (picked) setDirDraft(picked);
+    } else {
+      toast("info", "浏览器模式不支持系统选目录，请直接输入本机路径");
+    }
+  };
+
+  const confirmEditDir = async () => {
+    const target = dirDraft.trim();
+    if (!target) {
+      toast("warning", "下载目录不能为空");
+      return;
+    }
+    setSavingDir(true);
+    try {
+      const saved = await saveSettings({ downloadDir: target }, { toast: "默认下载位置已更新" });
+      if (saved) setEditingDir(false);
+    } finally {
+      setSavingDir(false);
+    }
+  };
 
   const activeCount = accounts.filter((a) => a.status === "active").length;
   const downloading = tasks.filter((t) => t.status === "downloading" || t.status === "queued");
@@ -152,40 +192,86 @@ export function Sidebar() {
         ))}
       </nav>
 
-      {/* 底部卡片 */}
+      {/* 底部卡片：支持用户直接修改默认下载目录 */}
       <div className="sidebar-foot glass-soft">
         <div>
-          <div className="sidebar-foot-title">
-            <FolderOpen size={12} />
-            默认下载位置
+          <div className="sidebar-foot-title" style={{ justifyContent: "space-between" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <FolderOpen size={12} />
+              默认下载位置
+            </span>
+            {!editingDir && (
+              <button
+                type="button"
+                className="link-btn sidebar-dir-edit-btn"
+                onClick={startEditDir}
+                title="修改默认下载目录"
+              >
+                <Pencil size={11} />
+                修改
+              </button>
+            )}
           </div>
-          <div className="sidebar-foot-path" title={settings.downloadDir} style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 4 }}>
-            <span className="truncate" style={{ flex: 1, direction: "ltr" }}>
-              {settings.downloadDir || "未设置"}
+          {!editingDir && (
+            <div className="sidebar-foot-path" title={settings.downloadDir} style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 4 }}>
+              <span className="truncate" style={{ flex: 1, direction: "ltr" }}>
+                {settings.downloadDir || "未设置"}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {editingDir ? (
+          <div className="sidebar-dir-editor">
+            <input
+              className="input sidebar-dir-input"
+              value={dirDraft}
+              autoFocus
+              onChange={(e) => setDirDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { e.preventDefault(); void confirmEditDir(); }
+                else if (e.key === "Escape") setEditingDir(false);
+              }}
+              placeholder="例如 D:\Downloads"
+              spellCheck={false}
+            />
+            <div className="sidebar-dir-editor-btns">
+              {getDesktop()?.pickDirectory && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void browseDir()} title="打开系统文件夹选择器">
+                  <FolderSearch size={12} /> 浏览
+                </button>
+              )}
+              <button type="button" className="btn btn-primary btn-sm" disabled={savingDir} onClick={() => void confirmEditDir()}>
+                <Check size={12} /> {savingDir ? "保存中" : "保存"}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingDir(false)} title="取消">
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="sidebar-foot-row">
+            <button
+              type="button"
+              className="link-btn"
+              style={{ fontSize: 11.5 }}
+              onClick={() => void openDownloadDir()}
+              title={getDesktop() ? "在资源管理器中打开下载目录" : "复制下载目录路径"}
+            >
+              <FolderOpen size={12} />
+              {getDesktop() ? "打开文件夹" : "复制路径"}
+            </button>
+            <span
+              className="pill sm"
+              style={{ cursor: "pointer" }}
+              onClick={() => navigate("mcp")}
+              title={mcpStatus.enabled ? "MCP 服务运行中，点击查看" : "MCP 服务已关闭，点击配置"}
+            >
+              <span className={cn("dot", mcpStatus.enabled ? "green pulse" : "gray")} />
+              MCP {mcpStatus.enabled ? `${settings.mcp.port}` : "关闭"}
             </span>
           </div>
-        </div>
-        <div className="sidebar-foot-row">
-          <button
-            type="button"
-            className="link-btn"
-            style={{ fontSize: 11.5 }}
-            onClick={() => void openDownloadDir()}
-            title={getDesktop() ? "在资源管理器中打开下载目录" : "复制下载目录路径"}
-          >
-            <FolderOpen size={12} />
-            {getDesktop() ? "打开文件夹" : "复制路径"}
-          </button>
-          <span
-            className="pill sm"
-            style={{ cursor: "pointer" }}
-            onClick={() => navigate("mcp")}
-            title={mcpStatus.enabled ? "MCP 服务运行中，点击查看" : "MCP 服务已关闭，点击配置"}
-          >
-            <span className={cn("dot", mcpStatus.enabled ? "green pulse" : "gray")} />
-            MCP {mcpStatus.enabled ? `${settings.mcp.port}` : "关闭"}
-          </span>
-        </div>
+        )}
         {!backendOnline && (
           <div style={{ fontSize: 10.5, color: "var(--text-3)", display: "flex", alignItems: "center", gap: 5 }}>
             <Cloud size={11} />

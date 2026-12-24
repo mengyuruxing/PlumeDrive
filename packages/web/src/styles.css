@@ -90,3 +90,11 @@
 .tool-card { padding: 13px 15px !important; }
 .prompt-card { padding: 11px 13px !important; border-radius: 14px !important; }
 .data-table tbody tr td { padding-top: 10px !important; padding-bottom: 10px !important; }
+
+/* 侧栏默认下载目录「修改」编辑器 */
+.sidebar-dir-edit-btn { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--accent-solid); opacity: 0.95; }
+.sidebar-dir-edit-btn:hover { opacity: 1; }
+.sidebar-dir-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.sidebar-dir-input.input { width: 100%; min-width: 0; height: 30px; padding: 0 8px; font-size: 11px; border-radius: 8px; }
+.sidebar-dir-editor-btns { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sidebar-dir-editor-btns .btn-sm { height: 26px; padding: 0 8px; font-size: 11px; border-radius: 8px; }
