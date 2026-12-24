@@ -330,6 +330,7 @@ function createMainWindow(env: MainWindowEnv): BrowserWindow {
     minHeight: Math.min(700, winHeight),
     center: true,
     show: false,
+    ...(resolveAppIconPath() ? { icon: resolveAppIconPath() } : {}),
     title: APP_TITLE,
     backgroundColor: "#0b0c12",
     autoHideMenuBar: true,
@@ -434,8 +435,25 @@ function createMainWindow(env: MainWindowEnv): BrowserWindow {
   return win;
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, "icon.png"),
+    path.resolve(__dirname, "../build/icon.png"),
+    path.resolve(repoRoot(), "packages/desktop/build/icon.png"),
+  ];
+  for (const p of candidates) {
+    try { if (p && fs.existsSync(p)) return p; } catch {}
+  }
+  return undefined;
+}
+
 function buildTrayIcon(): Electron.NativeImage {
   try {
+    const p = resolveAppIconPath();
+    if (p) {
+      const img = nativeImage.createFromPath(p);
+      if (!img.isEmpty()) return img.resize({ width: 18, height: 18 });
+    }
     const img = nativeImage.createFromDataURL(`data:image/png;base64,${TRAY_ICON_PNG_BASE64}`);
     if (!img.isEmpty()) return img.resize({ width: 16, height: 16 });
   } catch {

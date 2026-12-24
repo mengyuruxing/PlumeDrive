@@ -8,3 +8,6 @@ data/
 .env.local
 .DS_Store
 *.part.json
+
+screenshots/
+release/

@@ -43,6 +43,8 @@ fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({
 fs.cpSync(path.join(root, "packages/core/dist-bundle"), path.join(stagingDir, "resources/core-dist"), { recursive: true });
 fs.cpSync(path.join(root, "packages/web/dist"), path.join(stagingDir, "resources/web-dist"), { recursive: true });
 fs.cpSync(path.join(root, "LICENSE"), path.join(stagingDir, "LICENSE-PlumeDrive-AGPL-3.0.txt"));
+const iconPng = path.join(root, "packages/desktop/build/icon.png");
+if (fs.existsSync(iconPng)) fs.cpSync(iconPng, path.join(stagingDir, "resources/icon.png"));
 
 fs.renameSync(path.join(stagingDir, "electron.exe"), path.join(stagingDir, "PlumeDrive.exe"));
 

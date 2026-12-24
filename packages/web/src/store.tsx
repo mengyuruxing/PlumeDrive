@@ -966,7 +966,7 @@ export function useApp(): AppContextValue {
   useEffect(() => {
     return bridge.subscribe((next, prev) => {
       for (const key of keysRef.current) {
-        if (!Object.is((next as Record<string, unknown>)[key], (prev as Record<string, unknown>)[key])) {
+        if (!Object.is((next as unknown as Record<string, unknown>)[key], (prev as unknown as Record<string, unknown>)[key])) {
           force((n) => n + 1);
           return;
         }
@@ -977,16 +977,16 @@ export function useApp(): AppContextValue {
   return useMemo(() => new Proxy({} as AppContextValue, {
     get(_target, prop) {
       if (typeof prop === "string") keysRef.current.add(prop);
-      return (bridge.get() as unknown as Record<string, unknown>)[prop];
+      return (bridge.get() as unknown as Record<PropertyKey, unknown>)[prop];
     },
     has(_target, prop) {
-      return typeof prop === "string" && prop in bridge.get();
+      return typeof prop === "string" && (prop as string) in (bridge.get() as object);
     },
     ownKeys() {
       return Reflect.ownKeys(bridge.get() as object);
     },
     getOwnPropertyDescriptor(_target, prop) {
-      if (prop in bridge.get()) return { enumerable: true, configurable: true };
+      if (typeof prop === "string" && (prop as string) in (bridge.get() as object)) return { enumerable: true, configurable: true };
       return undefined;
     },
   }), [bridge]);
