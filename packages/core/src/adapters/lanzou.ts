@@ -611,6 +611,41 @@ function ilEncode(v: string): string {
   return encodeURIComponent(v).replace(/%3A/gi, ":");
 }
 
+function safeDecodeIl(v: string): string {
+  try { return decodeURIComponent(v); } catch { return v; }
+}
+
+/** 从 secret 中解析蓝奏优享 appToken：优先 token 字段，其次 Cookie 中的 appToken（需 decodeURIComponent），绝不整串塞 Cookie */
+function getIlToken(ctx: AdapterContext): string {
+  const s = ctx.account?.secret || {};
+  const direct = (s.token || s.accessToken || "").trim().replace(/^Bearer\s+/i, "");
+  if (direct && !direct.includes("=")) return safeDecodeIl(direct.replace(/^"|"$/g, ""));
+  const ck = (s.cookie || "").trim();
+  if (ck && !ck.includes("=") && ck.length > 20) return safeDecodeIl(ck.replace(/^"|"$/g, ""));
+  for (const part of ck.split(";")) {
+    const i = part.indexOf("=");
+    if (i <= 0) continue;
+    const k = part.slice(0, i).trim();
+    if (k === "appToken" || k === "appTken" || k === "app_token") {
+      const v = safeDecodeIl(part.slice(i + 1).trim().replace(/^"|"$/g, ""));
+      if (v) return v;
+    }
+  }
+  return "";
+}
+
+/** 校验时记录每个 appToken 对应的 userId，供个人盘/分享直链计算 downloadId 使用 */
+const ilUserIdByToken = new Map<string, string>();
+
+function parseIlTime(v: unknown): number | undefined {
+  if (!v) return undefined;
+  if (typeof v === "number") return v > 1e12 ? v : v > 1e9 ? v * 1000 : undefined;
+  const s = String(v).trim();
+  if (/^\d{10,13}$/.test(s)) { const n = Number(s); return n < 1e12 ? n * 1000 : n; }
+  const t = Date.parse(s.replace(/-/g, "/"));
+  return Number.isFinite(t) ? t : undefined;
+}
+
 export class ILanzouAdapter implements NetdiskAdapter {
   readonly meta: ProviderMeta = {
     id: "ilanzou",
@@ -622,22 +657,22 @@ export class ILanzouAdapter implements NetdiskAdapter {
     loginUrl: "https://www.ilanzou.com/",
     cookieDomains: [".ilanzou.com"],
     cookieSuccessKeys: ["appToken", "app_token"],
-    authMethods: ["none", "token"],
+    authMethods: ["none", "token", "cookie"],
     supportsQr: false,
     capabilities: {
       parseShare: true,
       saveShare: false,
-      listOwnFiles: false,
+      listOwnFiles: true,
       getDownloadLink: true,
       directLocalDownload: true,
       offlineDownload: false,
       search: false,
     },
-    description: "蓝奏云优享版公开分享免登录解析与直链下载",
+    description: "蓝奏云优享版分享免登录解析、账号网页登录与个人盘直链下载",
     tips: [
       "免登录解析：直接粘贴 ilanzou.com/s/xxxx 格式的分享链接。",
-      "分享接口按页拉取文件与子文件夹，进入文件夹可继续浏览。",
-      "若分享开启下载权限限制，直链获取可能失败，请在网页确认权限。",
+      "网页登录：登录 www.ilanzou.com 后，工具自动读取 Cookie 中的 appToken（并监听官方 API 请求参数）。",
+      "登录后可在「网盘文件」浏览个人盘目录、直接下载到本地。",
     ],
   };
 
@@ -746,8 +781,11 @@ export class ILanzouAdapter implements NetdiskAdapter {
   }
 
   async validateAccount(ctx: AdapterContext) {
-    const token = ctx.account?.secret.accessToken?.trim() || ctx.account?.secret.token?.trim() || ctx.account?.secret.cookie?.trim();
-    if (!token) return { ok: true, nickname: "蓝奏优享（免登录解析）" };
+    const token = getIlToken(ctx);
+    if (!token) {
+      if (ctx.account?.authMethod === "none") return { ok: true, nickname: "蓝奏优享（免登录解析）" };
+      return { ok: false, message: "未抓到蓝奏优享 appToken（Cookie 或 API 参数中应含 appToken），请确认网页已登录后重试。" };
+    }
     try {
       const uuid = await this.getUuid(ctx);
       const q = this.buildQuery([
@@ -758,13 +796,135 @@ export class ILanzouAdapter implements NetdiskAdapter {
       const r = await ctx.http.request<any>(`${IL.API_BASE}/proved/user/account/map?${q}`, {
         headers: this.headers(false), responseType: "json", timeoutMs: 15000,
       });
-      if (Number(r.data?.code) === 200) {
-        return { ok: true, nickname: r.data.map?.nickName || r.data.map?.account || "蓝奏优享用户" };
+      const map = r.data?.map || r.data?.data?.map;
+      if (Number(r.data?.code) === 200 && map && (map.userId || map.account || map.nickName)) {
+        if (map.userId) ilUserIdByToken.set(token.slice(-24), String(map.userId));
+        return {
+          ok: true,
+          nickname: map.nickName || map.nickname || (map.account ? String(map.account).replace(/^(\d{3})\d{4}(\d{4})$/, "$1****$2") : "蓝奏优享用户"),
+          avatar: map.headImg || map.avatar || undefined,
+        };
       }
-      return { ok: false, message: "蓝奏优享 Token 无效或已过期。" };
-    } catch {
-      return { ok: false, message: "蓝奏优享账号校验请求失败。" };
+      const code = r.data?.code ?? r.status;
+      const msg = r.data?.msg || r.data?.message || "返回数据非账号资料";
+      return { ok: false, message: `蓝奏优享校验未通过（code=${code} ${msg}），请在网页确认已登录后重试。` };
+    } catch (e: any) {
+      return { ok: false, message: `蓝奏优享账号校验请求失败：${String(e?.message || e).slice(0, 50)}` };
     }
+  }
+
+  async listAccountFiles(ctx: AdapterContext, pathOrFolderId: string): Promise<{ files: RemoteFile[]; folderId?: string }> {
+    const token = getIlToken(ctx);
+    if (!token) throw new AdapterError("ILANZOU_NO_TOKEN", "蓝奏优享缺少登录 appToken，请先在账号中心登录。");
+    let folderId = String(pathOrFolderId || "/").trim();
+    if (!folderId || folderId === "/" || folderId === "root" || folderId === "__root__") folderId = "0";
+    folderId = folderId.replace(/^d:/, "");
+
+    const uuid = await this.getUuid(ctx);
+    const all: RemoteFile[] = [];
+    const seen = new Set<string>();
+    for (let page = 1; page <= 200; page++) {
+      const q = this.buildQuery([
+        ["uuid", uuid], ["devType", IL.DEV_TYPE], ["devCode", uuid], ["devModel", IL.DEV_MODEL],
+        ["devVersion", IL.DEV_VERSION], ["appVersion", ""], ["timestamp", ilAesHex(String(Date.now()))],
+        ["appToken", token], ["extra", "2"],
+        ["folderId", folderId], ["offset", String(page)], ["limit", String(IL.PAGE_SIZE)], ["type", "0"],
+      ]);
+      const r = await ctx.http.request<any>(`${IL.API_BASE}/proved/record/file/list?${q}`, {
+        headers: this.headers(false), responseType: "json", timeoutMs: 20000,
+      });
+      const list: any[] = Array.isArray(r.data?.list) ? r.data.list : Array.isArray(r.data?.data?.list) ? r.data.data.list : [];
+      if (Number(r.data?.code) !== 200 && !list.length) {
+        throw new AdapterError("ILANZOU_LIST_FAILED", `蓝奏优享目录获取失败：${r.data?.msg || "Token 可能已失效，请重新登录"}`);
+      }
+      if (!list.length) break;
+      let added = 0;
+      for (const it of list) {
+        if (Number(it.fileType || 0) === 2 || it.folderId !== undefined) {
+          const fid = String(it.folderId ?? "");
+          if (!fid || fid === "0" || seen.has(`d:${fid}`)) continue;
+          seen.add(`d:${fid}`); added++;
+          all.push({
+            id: `d:${fid}`,
+            parentId: `d:${folderId}`,
+            name: String(it.folderName || it.fileName || "未命名文件夹"),
+            isDir: true,
+            size: 0,
+            provider: "ilanzou",
+            modifiedAt: parseIlTime(it.updTime || it.addTime),
+            meta: { folderId: fid, isFolder: true },
+          });
+        } else {
+          const fid = String(it.fileId ?? "");
+          if (!fid || fid === "0" || seen.has(`f:${fid}`)) continue;
+          seen.add(`f:${fid}`); added++;
+          all.push({
+            id: `f:${fid}`,
+            parentId: `d:${folderId}`,
+            name: String(it.fileName || "未命名文件"),
+            isDir: false,
+            size: Number(it.fileSize || 0) * 1024,
+            provider: "ilanzou",
+            modifiedAt: parseIlTime(it.updTime || it.addTime),
+            meta: { fileId: fid },
+          });
+        }
+      }
+      if (added === 0 || list.length < IL.PAGE_SIZE) break;
+    }
+    return { files: all, folderId };
+  }
+
+  async getAccountFileDownloadLinks(ctx: AdapterContext, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
+    const token = getIlToken(ctx);
+    if (!token) throw new AdapterError("ILANZOU_NO_TOKEN", "蓝奏优享缺少登录 appToken。");
+    const uuid = await this.getUuid(ctx);
+    let userId = ctx.account?.extra?.userId ? String(ctx.account.extra.userId) : (ilUserIdByToken.get(token.slice(-24)) || "");
+    if (!userId) {
+      // 尝试补查一次账号信息拿 userId
+      try { await this.validateAccount(ctx); userId = ilUserIdByToken.get(token.slice(-24)) || ""; } catch { /* 忽略 */ }
+    }
+    const out: DownloadLinkInfo[] = [];
+    for (const f of items) {
+      if (f.isDir) continue;
+      const fileId = String(f.meta?.fileId || f.id.replace(/^f:/, ""));
+      const ts = String(Date.now());
+      const q = this.buildQuery([
+        ["uuid", uuid], ["devType", IL.DEV_TYPE], ["devCode", uuid], ["devModel", IL.DEV_MODEL],
+        ["devVersion", IL.DEV_VERSION], ["appVersion", ""], ["timestamp", ilAesHex(ts)],
+        ["appToken", token],
+        ["enable", "1"],
+        ["downloadId", ilAesHex(`${fileId}|${userId}`)],
+        ["auth", ilAesHex(`${fileId}|${ts}`)],
+      ]);
+      const r = await ctx.http.request<string>(`${IL.API_BASE}/unproved/file/redirect?${q}`, {
+        headers: { ...this.headers(false), Range: "bytes=0-0" },
+        responseType: "text",
+        timeoutMs: 25000,
+      });
+      let link = "";
+      try {
+        const u = new URL(r.url || "");
+        if (u.host !== "apis.ilanzou.com" || !u.pathname.startsWith("/unproved/file/redirect")) link = u.toString();
+      } catch { /* ignore */ }
+      const loc = r.headers["location"];
+      if (!link && loc) link = String(loc).startsWith("http") ? String(loc) : new URL(String(loc), IL.API_BASE).toString();
+      if (!link) {
+        let json: any = null;
+        try { json = typeof r.data === "string" ? JSON.parse(r.data) : r.data; } catch { json = null; }
+        const rawLink = String(json?.url || json?.data?.url || "");
+        if (rawLink) link = rawLink.startsWith("http") ? rawLink : new URL(rawLink, IL.API_BASE).toString();
+      }
+      if (!link) throw new AdapterError("ILANZOU_LINK_FAILED", `文件「${f.name}」获取下载地址失败（可能超出当天下载次数限制）`);
+      out.push({
+        url: link,
+        fileName: f.name,
+        size: f.size || undefined,
+        canRange: true,
+        headers: { "User-Agent": WEB_UA, Referer: `${IL.WEB_SITE}/`, Origin: IL.WEB_SITE },
+      });
+    }
+    return out;
   }
 
   async parseShare(ctx: AdapterContext, url: string, pwd?: string) {
@@ -832,7 +992,8 @@ export class ILanzouAdapter implements NetdiskAdapter {
   async getShareDownloadLinks(ctx: AdapterContext, context: { shareKey: string; raw: Record<string, unknown> }, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
     const shareId = String(context.raw?.shareId || context.shareKey);
     const uuid = String(context.raw?.uuid || (await this.getUuid(ctx)));
-    const userId = String(ctx.account?.extra?.userId || ctx.account?.secret?.userId || "");
+    const ilTok = getIlToken(ctx);
+    const userId = String(ctx.account?.extra?.userId || ctx.account?.secret?.userId || (ilTok ? ilUserIdByToken.get(ilTok.slice(-24)) || "" : ""));
     const out: DownloadLinkInfo[] = [];
     for (const f of items) {
       if (f.isDir) continue;

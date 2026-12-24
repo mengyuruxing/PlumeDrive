@@ -35996,7 +35996,42 @@ function ilAesHex(plain) {
 function ilEncode(v) {
   return encodeURIComponent(v).replace(/%3A/gi, ":");
 }
-var WEB_UA4, DOWN_IP_COOKIE, ACW_COOKIE, ACW_POS, ACW_MASK, LanzouAdapter, IL, ILanzouAdapter;
+function safeDecodeIl(v) {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+function getIlToken(ctx) {
+  const s = ctx.account?.secret || {};
+  const direct = (s.token || s.accessToken || "").trim().replace(/^Bearer\s+/i, "");
+  if (direct && !direct.includes("=")) return safeDecodeIl(direct.replace(/^"|"$/g, ""));
+  const ck = (s.cookie || "").trim();
+  if (ck && !ck.includes("=") && ck.length > 20) return safeDecodeIl(ck.replace(/^"|"$/g, ""));
+  for (const part of ck.split(";")) {
+    const i = part.indexOf("=");
+    if (i <= 0) continue;
+    const k = part.slice(0, i).trim();
+    if (k === "appToken" || k === "appTken" || k === "app_token") {
+      const v = safeDecodeIl(part.slice(i + 1).trim().replace(/^"|"$/g, ""));
+      if (v) return v;
+    }
+  }
+  return "";
+}
+function parseIlTime(v) {
+  if (!v) return void 0;
+  if (typeof v === "number") return v > 1e12 ? v : v > 1e9 ? v * 1e3 : void 0;
+  const s = String(v).trim();
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    return n < 1e12 ? n * 1e3 : n;
+  }
+  const t = Date.parse(s.replace(/-/g, "/"));
+  return Number.isFinite(t) ? t : void 0;
+}
+var WEB_UA4, DOWN_IP_COOKIE, ACW_COOKIE, ACW_POS, ACW_MASK, LanzouAdapter, IL, ilUserIdByToken, ILanzouAdapter;
 var init_lanzou = __esm({
   "packages/core/src/adapters/lanzou.ts"() {
     "use strict";
@@ -36495,6 +36530,7 @@ var init_lanzou = __esm({
       PAGE_SIZE: 60,
       AES_KEY: "lanZouY-disk-app"
     };
+    ilUserIdByToken = /* @__PURE__ */ new Map();
     ILanzouAdapter = class {
       meta = {
         id: "ilanzou",
@@ -36506,22 +36542,22 @@ var init_lanzou = __esm({
         loginUrl: "https://www.ilanzou.com/",
         cookieDomains: [".ilanzou.com"],
         cookieSuccessKeys: ["appToken", "app_token"],
-        authMethods: ["none", "token"],
+        authMethods: ["none", "token", "cookie"],
         supportsQr: false,
         capabilities: {
           parseShare: true,
           saveShare: false,
-          listOwnFiles: false,
+          listOwnFiles: true,
           getDownloadLink: true,
           directLocalDownload: true,
           offlineDownload: false,
           search: false
         },
-        description: "\u84DD\u594F\u4E91\u4F18\u4EAB\u7248\u516C\u5F00\u5206\u4EAB\u514D\u767B\u5F55\u89E3\u6790\u4E0E\u76F4\u94FE\u4E0B\u8F7D",
+        description: "\u84DD\u594F\u4E91\u4F18\u4EAB\u7248\u5206\u4EAB\u514D\u767B\u5F55\u89E3\u6790\u3001\u8D26\u53F7\u7F51\u9875\u767B\u5F55\u4E0E\u4E2A\u4EBA\u76D8\u76F4\u94FE\u4E0B\u8F7D",
         tips: [
           "\u514D\u767B\u5F55\u89E3\u6790\uFF1A\u76F4\u63A5\u7C98\u8D34 ilanzou.com/s/xxxx \u683C\u5F0F\u7684\u5206\u4EAB\u94FE\u63A5\u3002",
-          "\u5206\u4EAB\u63A5\u53E3\u6309\u9875\u62C9\u53D6\u6587\u4EF6\u4E0E\u5B50\u6587\u4EF6\u5939\uFF0C\u8FDB\u5165\u6587\u4EF6\u5939\u53EF\u7EE7\u7EED\u6D4F\u89C8\u3002",
-          "\u82E5\u5206\u4EAB\u5F00\u542F\u4E0B\u8F7D\u6743\u9650\u9650\u5236\uFF0C\u76F4\u94FE\u83B7\u53D6\u53EF\u80FD\u5931\u8D25\uFF0C\u8BF7\u5728\u7F51\u9875\u786E\u8BA4\u6743\u9650\u3002"
+          "\u7F51\u9875\u767B\u5F55\uFF1A\u767B\u5F55 www.ilanzou.com \u540E\uFF0C\u5DE5\u5177\u81EA\u52A8\u8BFB\u53D6 Cookie \u4E2D\u7684 appToken\uFF08\u5E76\u76D1\u542C\u5B98\u65B9 API \u8BF7\u6C42\u53C2\u6570\uFF09\u3002",
+          "\u767B\u5F55\u540E\u53EF\u5728\u300C\u7F51\u76D8\u6587\u4EF6\u300D\u6D4F\u89C8\u4E2A\u4EBA\u76D8\u76EE\u5F55\u3001\u76F4\u63A5\u4E0B\u8F7D\u5230\u672C\u5730\u3002"
         ]
       };
       cachedUuid;
@@ -36638,8 +36674,11 @@ var init_lanzou = __esm({
         return all;
       }
       async validateAccount(ctx) {
-        const token = ctx.account?.secret.accessToken?.trim() || ctx.account?.secret.token?.trim() || ctx.account?.secret.cookie?.trim();
-        if (!token) return { ok: true, nickname: "\u84DD\u594F\u4F18\u4EAB\uFF08\u514D\u767B\u5F55\u89E3\u6790\uFF09" };
+        const token = getIlToken(ctx);
+        if (!token) {
+          if (ctx.account?.authMethod === "none") return { ok: true, nickname: "\u84DD\u594F\u4F18\u4EAB\uFF08\u514D\u767B\u5F55\u89E3\u6790\uFF09" };
+          return { ok: false, message: "\u672A\u6293\u5230\u84DD\u594F\u4F18\u4EAB appToken\uFF08Cookie \u6216 API \u53C2\u6570\u4E2D\u5E94\u542B appToken\uFF09\uFF0C\u8BF7\u786E\u8BA4\u7F51\u9875\u5DF2\u767B\u5F55\u540E\u91CD\u8BD5\u3002" };
+        }
         try {
           const uuid2 = await this.getUuid(ctx);
           const q = this.buildQuery([
@@ -36658,13 +36697,158 @@ var init_lanzou = __esm({
             responseType: "json",
             timeoutMs: 15e3
           });
-          if (Number(r.data?.code) === 200) {
-            return { ok: true, nickname: r.data.map?.nickName || r.data.map?.account || "\u84DD\u594F\u4F18\u4EAB\u7528\u6237" };
+          const map = r.data?.map || r.data?.data?.map;
+          if (Number(r.data?.code) === 200 && map && (map.userId || map.account || map.nickName)) {
+            if (map.userId) ilUserIdByToken.set(token.slice(-24), String(map.userId));
+            return {
+              ok: true,
+              nickname: map.nickName || map.nickname || (map.account ? String(map.account).replace(/^(\d{3})\d{4}(\d{4})$/, "$1****$2") : "\u84DD\u594F\u4F18\u4EAB\u7528\u6237"),
+              avatar: map.headImg || map.avatar || void 0
+            };
           }
-          return { ok: false, message: "\u84DD\u594F\u4F18\u4EAB Token \u65E0\u6548\u6216\u5DF2\u8FC7\u671F\u3002" };
-        } catch {
-          return { ok: false, message: "\u84DD\u594F\u4F18\u4EAB\u8D26\u53F7\u6821\u9A8C\u8BF7\u6C42\u5931\u8D25\u3002" };
+          const code = r.data?.code ?? r.status;
+          const msg = r.data?.msg || r.data?.message || "\u8FD4\u56DE\u6570\u636E\u975E\u8D26\u53F7\u8D44\u6599";
+          return { ok: false, message: `\u84DD\u594F\u4F18\u4EAB\u6821\u9A8C\u672A\u901A\u8FC7\uFF08code=${code} ${msg}\uFF09\uFF0C\u8BF7\u5728\u7F51\u9875\u786E\u8BA4\u5DF2\u767B\u5F55\u540E\u91CD\u8BD5\u3002` };
+        } catch (e) {
+          return { ok: false, message: `\u84DD\u594F\u4F18\u4EAB\u8D26\u53F7\u6821\u9A8C\u8BF7\u6C42\u5931\u8D25\uFF1A${String(e?.message || e).slice(0, 50)}` };
         }
+      }
+      async listAccountFiles(ctx, pathOrFolderId) {
+        const token = getIlToken(ctx);
+        if (!token) throw new AdapterError("ILANZOU_NO_TOKEN", "\u84DD\u594F\u4F18\u4EAB\u7F3A\u5C11\u767B\u5F55 appToken\uFF0C\u8BF7\u5148\u5728\u8D26\u53F7\u4E2D\u5FC3\u767B\u5F55\u3002");
+        let folderId = String(pathOrFolderId || "/").trim();
+        if (!folderId || folderId === "/" || folderId === "root" || folderId === "__root__") folderId = "0";
+        folderId = folderId.replace(/^d:/, "");
+        const uuid2 = await this.getUuid(ctx);
+        const all = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (let page = 1; page <= 200; page++) {
+          const q = this.buildQuery([
+            ["uuid", uuid2],
+            ["devType", IL.DEV_TYPE],
+            ["devCode", uuid2],
+            ["devModel", IL.DEV_MODEL],
+            ["devVersion", IL.DEV_VERSION],
+            ["appVersion", ""],
+            ["timestamp", ilAesHex(String(Date.now()))],
+            ["appToken", token],
+            ["extra", "2"],
+            ["folderId", folderId],
+            ["offset", String(page)],
+            ["limit", String(IL.PAGE_SIZE)],
+            ["type", "0"]
+          ]);
+          const r = await ctx.http.request(`${IL.API_BASE}/proved/record/file/list?${q}`, {
+            headers: this.headers(false),
+            responseType: "json",
+            timeoutMs: 2e4
+          });
+          const list = Array.isArray(r.data?.list) ? r.data.list : Array.isArray(r.data?.data?.list) ? r.data.data.list : [];
+          if (Number(r.data?.code) !== 200 && !list.length) {
+            throw new AdapterError("ILANZOU_LIST_FAILED", `\u84DD\u594F\u4F18\u4EAB\u76EE\u5F55\u83B7\u53D6\u5931\u8D25\uFF1A${r.data?.msg || "Token \u53EF\u80FD\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55"}`);
+          }
+          if (!list.length) break;
+          let added = 0;
+          for (const it of list) {
+            if (Number(it.fileType || 0) === 2 || it.folderId !== void 0) {
+              const fid = String(it.folderId ?? "");
+              if (!fid || fid === "0" || seen.has(`d:${fid}`)) continue;
+              seen.add(`d:${fid}`);
+              added++;
+              all.push({
+                id: `d:${fid}`,
+                parentId: `d:${folderId}`,
+                name: String(it.folderName || it.fileName || "\u672A\u547D\u540D\u6587\u4EF6\u5939"),
+                isDir: true,
+                size: 0,
+                provider: "ilanzou",
+                modifiedAt: parseIlTime(it.updTime || it.addTime),
+                meta: { folderId: fid, isFolder: true }
+              });
+            } else {
+              const fid = String(it.fileId ?? "");
+              if (!fid || fid === "0" || seen.has(`f:${fid}`)) continue;
+              seen.add(`f:${fid}`);
+              added++;
+              all.push({
+                id: `f:${fid}`,
+                parentId: `d:${folderId}`,
+                name: String(it.fileName || "\u672A\u547D\u540D\u6587\u4EF6"),
+                isDir: false,
+                size: Number(it.fileSize || 0) * 1024,
+                provider: "ilanzou",
+                modifiedAt: parseIlTime(it.updTime || it.addTime),
+                meta: { fileId: fid }
+              });
+            }
+          }
+          if (added === 0 || list.length < IL.PAGE_SIZE) break;
+        }
+        return { files: all, folderId };
+      }
+      async getAccountFileDownloadLinks(ctx, items) {
+        const token = getIlToken(ctx);
+        if (!token) throw new AdapterError("ILANZOU_NO_TOKEN", "\u84DD\u594F\u4F18\u4EAB\u7F3A\u5C11\u767B\u5F55 appToken\u3002");
+        const uuid2 = await this.getUuid(ctx);
+        let userId = ctx.account?.extra?.userId ? String(ctx.account.extra.userId) : ilUserIdByToken.get(token.slice(-24)) || "";
+        if (!userId) {
+          try {
+            await this.validateAccount(ctx);
+            userId = ilUserIdByToken.get(token.slice(-24)) || "";
+          } catch {
+          }
+        }
+        const out = [];
+        for (const f of items) {
+          if (f.isDir) continue;
+          const fileId = String(f.meta?.fileId || f.id.replace(/^f:/, ""));
+          const ts = String(Date.now());
+          const q = this.buildQuery([
+            ["uuid", uuid2],
+            ["devType", IL.DEV_TYPE],
+            ["devCode", uuid2],
+            ["devModel", IL.DEV_MODEL],
+            ["devVersion", IL.DEV_VERSION],
+            ["appVersion", ""],
+            ["timestamp", ilAesHex(ts)],
+            ["appToken", token],
+            ["enable", "1"],
+            ["downloadId", ilAesHex(`${fileId}|${userId}`)],
+            ["auth", ilAesHex(`${fileId}|${ts}`)]
+          ]);
+          const r = await ctx.http.request(`${IL.API_BASE}/unproved/file/redirect?${q}`, {
+            headers: { ...this.headers(false), Range: "bytes=0-0" },
+            responseType: "text",
+            timeoutMs: 25e3
+          });
+          let link = "";
+          try {
+            const u = new URL(r.url || "");
+            if (u.host !== "apis.ilanzou.com" || !u.pathname.startsWith("/unproved/file/redirect")) link = u.toString();
+          } catch {
+          }
+          const loc = r.headers["location"];
+          if (!link && loc) link = String(loc).startsWith("http") ? String(loc) : new URL(String(loc), IL.API_BASE).toString();
+          if (!link) {
+            let json3 = null;
+            try {
+              json3 = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+            } catch {
+              json3 = null;
+            }
+            const rawLink = String(json3?.url || json3?.data?.url || "");
+            if (rawLink) link = rawLink.startsWith("http") ? rawLink : new URL(rawLink, IL.API_BASE).toString();
+          }
+          if (!link) throw new AdapterError("ILANZOU_LINK_FAILED", `\u6587\u4EF6\u300C${f.name}\u300D\u83B7\u53D6\u4E0B\u8F7D\u5730\u5740\u5931\u8D25\uFF08\u53EF\u80FD\u8D85\u51FA\u5F53\u5929\u4E0B\u8F7D\u6B21\u6570\u9650\u5236\uFF09`);
+          out.push({
+            url: link,
+            fileName: f.name,
+            size: f.size || void 0,
+            canRange: true,
+            headers: { "User-Agent": WEB_UA4, Referer: `${IL.WEB_SITE}/`, Origin: IL.WEB_SITE }
+          });
+        }
+        return out;
       }
       async parseShare(ctx, url, pwd) {
         const m = url.match(/ilanzou\.(?:com|net|org|cn)\/s\/([A-Za-z0-9_-]+)/i) || url.match(/\/s\/([A-Za-z0-9_-]+)/);
@@ -36733,7 +36917,8 @@ var init_lanzou = __esm({
       async getShareDownloadLinks(ctx, context, items) {
         const shareId = String(context.raw?.shareId || context.shareKey);
         const uuid2 = String(context.raw?.uuid || await this.getUuid(ctx));
-        const userId = String(ctx.account?.extra?.userId || ctx.account?.secret?.userId || "");
+        const ilTok = getIlToken(ctx);
+        const userId = String(ctx.account?.extra?.userId || ctx.account?.secret?.userId || (ilTok ? ilUserIdByToken.get(ilTok.slice(-24)) || "" : ""));
         const out = [];
         for (const f of items) {
           if (f.isDir) continue;

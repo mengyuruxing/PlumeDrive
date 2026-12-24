@@ -415,14 +415,16 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
     const ses = session.fromPartition(partition);
     ses.setUserAgent(USER_AGENT);
 
-    // 123 专属：直接监听浏览器官方前端发出的真实 API 请求，原样录下它携带的 Authorization 头（最权威的凭证来源）
+    // 直接监听浏览器官方前端发出的真实 API 请求，录下最权威的凭证（123 的 Authorization 头 / 蓝奏优享的 appToken 参数）
     let sniffedAuthToken = "";
-    if (params.provider === "pan123") {
+    let sniffedAppToken = "";
+    if (params.provider === "pan123" || params.provider === "ilanzou") {
       try {
         ses.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
           try {
             const u = details.url || "";
-            if ((u.includes("123pan") || u.includes("123278") || u.includes("123865")) &&
+            if (params.provider === "pan123" &&
+                (u.includes("123pan") || u.includes("123278") || u.includes("123865")) &&
                 (u.includes("/b/api/") || u.includes("/api/")) &&
                 !u.includes("sign_in")) {
               const rh = details.requestHeaders || {};
@@ -431,6 +433,9 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
               if (clean.length > 40 && clean.split(".").length === 3) {
                 sniffedAuthToken = clean;
               }
+            } else if (params.provider === "ilanzou" && u.includes("ilanzou.com") && u.includes("appToken=")) {
+              const tok = new URL(u).searchParams.get("appToken") || "";
+              if (tok.length >= 12 && !/[{};]/.test(tok)) sniffedAppToken = tok;
             }
           } catch {}
           callback({ requestHeaders: details.requestHeaders });
@@ -544,6 +549,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         let col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
         col = await attachLocalStorageToken(win, params.provider, col);
         if (sniffedAuthToken) { col.token = sniffedAuthToken; col.hasSuccess = true; }
+        if (sniffedAppToken) { col.token = sniffedAppToken; col.hasSuccess = true; col.successSig = JSON.stringify({ ap: sniffedAppToken.slice(-16), s: col.successSig }); }
         if (settled || finishing) return;
         if (!hasEnoughLoginCookies(params, col)) {
           if (prevSig !== null) {
@@ -581,6 +587,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
         col = await attachLocalStorageToken(win, params.provider, col);
         if (sniffedAuthToken) col.token = sniffedAuthToken; // 优先使用官方前端真实发出的 Authorization 头 token
+        if (sniffedAppToken) { col.token = sniffedAppToken; col.hasSuccess = true; } // 蓝奏优享官方请求里的 appToken
       } catch {
         pushStatus("读取 Cookie 失败，请稍后重试", "warn");
         return;
