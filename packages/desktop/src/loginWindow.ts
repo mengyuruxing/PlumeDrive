@@ -11,6 +11,7 @@
  *   6. 后端校验失败时窗口保持打开，悬浮条展示错误摘要，用户继续操作或重试；成功 / 5 分钟超时 / 用户关窗时 resolve。
  * License: AGPL-3.0-or-later
  */
+import fs from "node:fs";
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, session } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainEvent, Session } from "electron";
@@ -103,6 +104,29 @@ interface LoginSessionResult {
 }
 
 // ───────────────────────────── 通用工具 ─────────────────────────────
+
+/** 登录窗口/弹窗统一使用 PlumeDrive 新图标（而非 Electron 默认原子图标） */
+function resolveLoginIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, "icon.png"),
+    path.resolve(__dirname, "../build/icon.png"),
+    path.resolve(__dirname, "../../desktop/build/icon.png"),
+  ];
+  for (const p of candidates) {
+    try { if (fs.existsSync(p)) return p; } catch {}
+  }
+  return undefined;
+}
+
+/** 判断是否已具备最低限度登录 Cookie（夸克/UC 必须 __pus 和 __puus 同时在场，游客单 token 不触发） */
+function hasEnoughLoginCookies(params: LoginSessionParams, col: CollectedCookies): boolean {
+  const nonEmpty = (k: string) => Boolean(col.record[k] && String(col.record[k]).trim().length >= 8);
+  if (params.provider === "quark" || params.provider === "uc") {
+    return nonEmpty("__pus") && nonEmpty("__puus");
+  }
+  if (params.cookieSuccessKeys.length === 0) return Object.keys(col.record).length > 0;
+  return col.hasSuccess;
+}
 
 export function isHttpUrl(value: unknown): value is string {
   if (typeof value !== "string" || !value.trim()) return false;
@@ -441,7 +465,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       try {
         const col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
         if (settled || finishing) return;
-        if (!col.hasSuccess) {
+        if (!hasEnoughLoginCookies(params, col)) {
           if (prevSig !== null) {
             prevSig = null;
             stableCount = 0;
@@ -480,8 +504,8 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         return;
       }
       if (settled) return;
-      if (Object.keys(col.record).length === 0) {
-        pushStatus(params.cookieSuccessKeys.length > 0 ? "尚未检测到登录凭证，请先在页面完成登录" : "未读取到 Cookie，请先在页面完成登录", "warn");
+      if (!hasEnoughLoginCookies(params, col)) {
+        pushStatus("尚未登录：当前是游客状态或未读到完整登录凭证，请先扫码/账号登录成功后再点完成", "warn");
         return;
       }
       await submit(col);
@@ -529,6 +553,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
           width: 640,
           height: 760,
           show: true,
+          ...(resolveLoginIconPath() ? { icon: resolveLoginIconPath() } : {}),
           autoHideMenuBar: true,
           backgroundColor: "#ffffff",
           title: params.shortName,
@@ -573,6 +598,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         minHeight: 560,
         show: false,
         title,
+        ...(resolveLoginIconPath() ? { icon: resolveLoginIconPath() } : {}),
         autoHideMenuBar: true,
         backgroundColor: "#ffffff",
         ...(pos ? { x: pos.x, y: pos.y } : {}),

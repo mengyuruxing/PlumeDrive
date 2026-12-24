@@ -31763,15 +31763,27 @@ var init_quark = __esm({
       }
       async validateAccount(ctx) {
         const cookie = requireCookie(ctx.account);
+        const hasKey = (k) => new RegExp(`(?:^|;\\s*)${k}=[^;\\s]{8,}`).test(cookie);
+        if (!hasKey("__pus") || !hasKey("__puus")) {
+          return { ok: false, message: "\u672A\u767B\u5F55\uFF1ACookie \u7F3A\u5C11\u5B8C\u6574\u7684 __pus / __puus \u767B\u5F55\u51ED\u8BC1\uFF08\u5F53\u524D\u53EF\u80FD\u53EA\u662F\u6E38\u5BA2 Cookie\uFF09\u3002" };
+        }
         const res = await ctx.http.getJson(this.profile.accountInfoUrl, {
           Cookie: cookie,
           "User-Agent": this.profile.ua,
           Referer: this.profile.webOrigin + "/"
-        });
-        if (res && (res.success === true || res.code === "OK" || res.status === 200)) {
-          return { ok: true, nickname: res.data?.nickname || res.data?.member_name || "\u5DF2\u767B\u5F55\u8D26\u53F7", avatar: res.data?.avatar };
+        }, 2e4);
+        const d = res?.data;
+        const hasIdentity = d && typeof d === "object" && Boolean(
+          typeof d.nickname === "string" && d.nickname.trim() || typeof d.member_name === "string" && d.member_name.trim() || d.member_id || d.user_id || d.uid
+        );
+        if ((res?.success === true || res?.code === "OK" || res?.status === 200) && hasIdentity) {
+          return {
+            ok: true,
+            nickname: d.nickname || d.member_name || String(d.member_id || d.user_id || d.uid),
+            avatar: d.avatar || d.icon || void 0
+          };
         }
-        return { ok: false, message: "Cookie \u5DF2\u5931\u6548\u6216\u672A\u5305\u542B __pus/__puus \u767B\u5F55\u51ED\u8BC1\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55" };
+        return { ok: false, message: "\u5C1A\u672A\u767B\u5F55\u8D26\u53F7\uFF1A\u7F51\u76D8\u8FD4\u56DE\u7684\u662F\u7A7A\u6E38\u5BA2\u8D44\u6599\uFF0C\u8BF7\u5148\u5728\u767B\u5F55\u7A97\u53E3\u4E2D\u626B\u7801/\u8D26\u53F7\u767B\u5F55\u5B8C\u6210\u540E\u518D\u5BFC\u5165\u3002" };
       }
       parseShareKey(url) {
         try {

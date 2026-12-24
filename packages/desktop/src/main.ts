@@ -27,6 +27,8 @@ import type { MenuItemConstructorOptions } from "electron";
 import { captureCookiesOnly, isHttpUrl, runBrowserLogin } from "./loginWindow";
 
 const APP_TITLE = "PlumeDrive 云羽";
+// 设置 Windows 应用用户模型 ID：让任务栏/Alt+Tab 正确归属并使用我们的图标，而非 Electron 默认图标
+try { app.setAppUserModelId("org.plumedrive.app"); } catch {}
 /** 32×32 圆角羽毛渐变占位托盘图标（PNG，内联生成，避免依赖外部资源文件） */
 const TRAY_ICON_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACTUlEQVR4nO1XW1ITQRSdLxbAKtgLCwBBBQIICkRQEAwqD1lBFsA2eAsEBRHJgAjBFSRDZ/LuJH9HbttNDXmMk2Raqyy7aipVk2TO494+fccw/q8GF+PoYBydjCPAOILyCsh7HbpA2xlH1+1nmHFEGEeccaDiisvvwvK37X6Bk7JVBfpoq4jH20X073AM7HIM7hUwtF/Ak0geowc5Jxn6T2crwG3SXpMe2rtRwsOtkgDv2yli4ANHYLeAob0ChiN5jBzk8fRjDs8+ZTF+mFVETPmMtmbAQ6TkwXoZPQS+WRLqCbxfgP9SP7yfxwipF+A5jB1mMXGUQfBzBpPHaeVGqCESknW8W4CX0SvB3awn9WOk/igrwJ8fZzD1JY0XJylFIugVnGpudq+VQeobtZ7UE/ikAE/j5dcUZk5tVQ73npDdTs2DVq2fkuDTpym8itqqJ1Zdd4fcPr5ZP03qozZmTRuvz5KqFF1uBMJKvV/Wz0ZtzJ0lETpPKhfC9cAp4SJ+Wz9nJoX6+XOGNxcMMqyqE1M2X1yH9SEC/8bw9uJGlaG6GWWea7F+XoK/+36jyhCoRYD2vjbrCXzh8o5AdSYoArqsJ/DFK8uVgCiBLusXLy0sxSzXEogm1GX90pWF5VjCtQnFNtRl/XLMwvvrRP1taDiCSIf1Erx+EBmOKNZh/cp1wlMU3x1GGqz//WHkaEbTT+tXfiS8HccOEmIg8dl6bwOJUTGS+WB94yOZUWMobTJwmhtKK4jcG8s9Zn3rY3kFib/3YlKDzJ9/Nfun109rG/e6uicjqgAAAABJRU5ErkJggg==";

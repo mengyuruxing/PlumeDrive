@@ -198,15 +198,33 @@ export class QuarkAdapter implements NetdiskAdapter {
 
   async validateAccount(ctx: AdapterContext) {
     const cookie = requireCookie(ctx.account);
+    const hasKey = (k: string) => new RegExp(`(?:^|;\\s*)${k}=[^;\\s]{8,}`).test(cookie);
+    // 夸克/UC 正式登录必须具备 __pus 与 __puus（云析 QuarkConstants.isValidCookie 同样要求两者同时存在）
+    if (!hasKey("__pus") || !hasKey("__puus")) {
+      return { ok: false, message: "未登录：Cookie 缺少完整的 __pus / __puus 登录凭证（当前可能只是游客 Cookie）。" };
+    }
     const res = await ctx.http.getJson<any>(this.profile.accountInfoUrl, {
       Cookie: cookie,
       "User-Agent": this.profile.ua,
       Referer: this.profile.webOrigin + "/",
-    });
-    if (res && (res.success === true || res.code === "OK" || res.status === 200)) {
-      return { ok: true, nickname: res.data?.nickname || res.data?.member_name || "已登录账号", avatar: res.data?.avatar };
+    }, 20000);
+    // 注意：夸克游客态也会返回 { success:true, data:{}, code:"OK" }，必须校验 data 内存在真实用户身份字段
+    const d = res?.data;
+    const hasIdentity =
+      d && typeof d === "object" &&
+      Boolean(
+        (typeof d.nickname === "string" && d.nickname.trim()) ||
+        (typeof d.member_name === "string" && d.member_name.trim()) ||
+        d.member_id || d.user_id || d.uid,
+      );
+    if ((res?.success === true || res?.code === "OK" || res?.status === 200) && hasIdentity) {
+      return {
+        ok: true,
+        nickname: d.nickname || d.member_name || String(d.member_id || d.user_id || d.uid),
+        avatar: d.avatar || d.icon || undefined,
+      };
     }
-    return { ok: false, message: "Cookie 已失效或未包含 __pus/__puus 登录凭证，请重新登录" };
+    return { ok: false, message: "尚未登录账号：网盘返回的是空游客资料，请先在登录窗口中扫码/账号登录完成后再导入。" };
   }
 
   private parseShareKey(url: string): string {

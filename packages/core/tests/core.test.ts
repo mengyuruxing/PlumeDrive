@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DownloadManager } from "../src/downloader/manager.js";
 import { detectLinks, extractPwd, stripToShareUrl } from "../src/detector.js";
 import { Vault } from "../src/vault.js";
+import { QuarkAdapter } from "../src/adapters/quark.js";
+import type { StoredAccount } from "../src/types.js";
 
 describe("detector 链接与提取码识别", () => {
   it("识别多平台分享链接与提取码", () => {
@@ -23,6 +25,38 @@ describe("detector 链接与提取码识别", () => {
     expect(extractPwd("链接: https://pan.baidu.com/s/1abc 提取码: abcd")).toBe("abcd");
     const clean = stripToShareUrl("前缀文字 https://pan.quark.cn/s/xyz123?pwd=8899 后文");
     expect(clean.startsWith("https://pan.quark.cn/s/xyz123")).toBe(true);
+  });
+});
+
+describe("QuarkAdapter 游客态拒绝校验", () => {
+  const fakeAccount = (cookie: string): StoredAccount => ({
+    id: "t", provider: "quark", label: "测试", maskedCredential: "", authMethod: "cookie",
+    createdAt: 0, updatedAt: 0, status: "unknown", secret: { cookie },
+  });
+
+  it("游客 Cookie 或 data 为空对象时绝不判成功", async () => {
+    const ad = new QuarkAdapter();
+    // 1) 无 __pus/__puus 的游客 cookie 直接拒绝，不发请求
+    const r1 = await ad.validateAccount({
+      http: { getJson: async () => { throw new Error("should not call"); } } as any,
+      account: fakeAccount("ctoken=abc; __kp=xyz123456"),
+    });
+    expect(r1.ok).toBe(false);
+
+    // 2) 即使接口返回 success:true, code:"OK" 但 data:{}（夸克真实游客响应），也必须判 false
+    const r2 = await ad.validateAccount({
+      http: { getJson: async () => ({ success: true, data: {}, code: "OK" }) } as any,
+      account: fakeAccount("__pus=1234567890abcdef; __puus=fedcba0987654321"),
+    });
+    expect(r2.ok).toBe(false);
+
+    // 3) data 含真实 nickname 才允许通过
+    const r3 = await ad.validateAccount({
+      http: { getJson: async () => ({ success: true, data: { nickname: "小明", member_id: "m123" }, code: "OK" }) } as any,
+      account: fakeAccount("__pus=1234567890abcdef; __puus=fedcba0987654321"),
+    });
+    expect(r3.ok).toBe(true);
+    expect(r3.nickname).toBe("小明");
   });
 });
 
