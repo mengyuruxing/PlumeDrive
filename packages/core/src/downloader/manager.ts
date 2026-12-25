@@ -76,6 +76,10 @@ interface InternalTask {
   runSeq: number;
   running: boolean;
   threadsHint?: number;
+  refreshLink?: () => Promise<DownloadLinkInfo | null>;
+  refreshPromise?: Promise<boolean>;
+  refreshCount: number;
+  lastRefreshAt: number;
 }
 
 const RANGE_RETRIES = 3;
@@ -243,7 +247,7 @@ class RangeIgnoredError extends Error {
 }
 
 class FatalDownloadError extends Error {
-  constructor(message: string) {
+  constructor(message: string, public readonly expiredHint = false) {
     super(message);
     this.name = "FatalDownloadError";
   }
@@ -312,7 +316,7 @@ export class DownloadManager {
 
   // ---------- 对外 API ----------
 
-  enqueue(link: DownloadLinkInfo, saveDir: string, opts?: { provider?: string; accountId?: string; threads?: number }): DownloadTaskInfo {
+  enqueue(link: DownloadLinkInfo, saveDir: string, opts?: { provider?: string; accountId?: string; threads?: number; refreshLink?: () => Promise<DownloadLinkInfo | null> }): DownloadTaskInfo {
     const url = String(link?.url || "").trim();
     if (!url || !/^https?:\/\//i.test(url)) {
       throw new Error("无效的下载链接：仅支持 http/https 直链");
@@ -367,6 +371,9 @@ export class DownloadManager {
       runSeq: 0,
       running: false,
       threadsHint: opts?.threads,
+      refreshLink: opts?.refreshLink,
+      refreshCount: 0,
+      lastRefreshAt: 0,
     };
     // 若调用方/探测已知文件大小，可直接用于预先规划
     if (!chosen.resume && typeof link.size === "number" && link.size > 0) {
@@ -733,6 +740,8 @@ export class DownloadManager {
     task.finishedAt = undefined;
     task.error = undefined;
     task.speedSamples = [];
+    task.refreshCount = 0;
+    task.refreshPromise = undefined;
     const controller = new AbortController();
     task.controller = controller;
     this.ensureTimer();
@@ -746,7 +755,18 @@ export class DownloadManager {
     try {
       // 1) 探测（HEAD 或 Range: bytes=0-0）
       if (!task.probed) {
-        const info = await this.probe(task, controller.signal);
+        let info: { totalBytes: number; supportsRange: boolean; fileName?: string } | undefined;
+        let probeRefreshes = 0;
+        for (;;) {
+          try {
+            info = await this.probe(task, controller.signal);
+            break;
+          } catch (err) {
+            if (isStale() || !(err instanceof FatalDownloadError) || !err.expiredHint) throw err;
+            if (probeRefreshes >= 3 || !(await this.tryRefreshLink(task, controller.signal))) throw err;
+            probeRefreshes++;
+          }
+        }
         if (isStale()) return;
         task.probed = true;
         if (info.totalBytes > 0) task.totalBytes = info.totalBytes;
@@ -1056,7 +1076,7 @@ export class DownloadManager {
       }
       await this.drain(res);
       if (status === 401 || status === 403) {
-        throw new FatalDownloadError(`下载链接被拒绝（HTTP ${status}），可能已过期或需要登录凭证`);
+        throw new FatalDownloadError(`下载链接被拒绝（HTTP ${status}），可能已过期或需要登录凭证`, true);
       }
       if (status === 404 || status === 410) {
         throw new FatalDownloadError(`下载链接不存在或已失效（HTTP ${status}）`);
@@ -1072,6 +1092,41 @@ export class DownloadManager {
       // 退一步：直接按单流 200 尝试（不探测大小）
       return { totalBytes: 0, supportsRange: false, fileName };
     }
+  }
+
+  /** 401/403 直链过期时并发共享一次重取链接（单飞），更新任务 URL/防盗链头后从断点续传 */
+  private async tryRefreshLink(task: InternalTask, signal: AbortSignal): Promise<boolean> {
+    if (!task.refreshLink || signal.aborted || task.pauseRequested || task.cancelRequested) return false;
+    // 2 秒内其他分片刚换过新链接，直接复用，避免 N 个分片同时触发 N 次重新解析
+    if (Date.now() - task.lastRefreshAt < 2000 && task.refreshCount > 0) return true;
+    if (task.refreshCount >= 12) return false;
+
+    if (!task.refreshPromise) {
+      task.refreshPromise = (async () => {
+        try {
+          const fresh = await task.refreshLink!();
+          if (!fresh || !fresh.url || !/^https?:\/\//i.test(fresh.url.trim())) return false;
+          const nextUrl = fresh.url.trim();
+          const { full, safe } = sanitizeHeaders(fresh.headers);
+          task.url = nextUrl;
+          try { task.urlHost = new URL(nextUrl).host; } catch {}
+          task.headers = full;
+          task.headersSafe = safe;
+          task.refreshCount++;
+          task.lastRefreshAt = Date.now();
+          task.updatedAt = task.lastRefreshAt;
+          return true;
+        } catch {
+          return false;
+        } finally {
+          task.refreshPromise = undefined;
+        }
+      })();
+    }
+
+    const ok = await task.refreshPromise;
+    if (ok) await sleep(150 + Math.floor(Math.random() * 250), signal);
+    return ok;
   }
 
   // ---------- Range 并发下载 ----------
@@ -1129,6 +1184,7 @@ export class DownloadManager {
   private async downloadOneRange(task: InternalTask, fh: fsp.FileHandle, range: RangeState, signal: AbortSignal): Promise<void> {
     const fullLen = range.end - range.start + 1;
     let lastErr: unknown = null;
+    let linkRefreshes = 0;
     for (let attempt = 0; attempt < RANGE_RETRIES; attempt++) {
       if (signal.aborted) throw new AbortErrorLike();
       const from = range.start + range.done;
@@ -1206,7 +1262,8 @@ export class DownloadManager {
         let bodyText = "";
         try { bodyText = await res.body.text(); } catch { try { (res.body as unknown as { destroy?: () => void }).destroy?.(); } catch {} }
         if (statusCode === 401 || statusCode === 403) {
-          throw new FatalDownloadError(`下载凭证被拒绝（HTTP ${statusCode}），下载链接可能已过期，请重新解析后再试`);
+          if (linkRefreshes < 3 && (await this.tryRefreshLink(task, signal))) { linkRefreshes++; attempt--; continue; }
+          throw new FatalDownloadError(`下载凭证被拒绝（HTTP ${statusCode}），下载链接可能已过期，请重新解析后再试`, true);
         }
         if (statusCode === 404 || statusCode === 410) {
           throw new FatalDownloadError(`下载链接已失效（HTTP ${statusCode}），请重新解析后再试`);
@@ -1237,6 +1294,7 @@ export class DownloadManager {
   private async downloadSingle(task: InternalTask, controller: AbortController, runId: number): Promise<void> {
     const signal = controller.signal;
     let lastErr: unknown = null;
+    let linkRefreshes = 0;
     for (let attempt = 0; attempt < RANGE_RETRIES; attempt++) {
       if (signal.aborted) throw new AbortErrorLike();
       const prevDone = task.ranges[0]?.done || 0;
@@ -1255,7 +1313,10 @@ export class DownloadManager {
         }
         if (status !== 200 && status !== 206) {
           await this.drain(res);
-          if (status === 401 || status === 403) throw new FatalDownloadError(`下载凭证被拒绝（HTTP ${status}），下载链接可能已过期`);
+          if (status === 401 || status === 403) {
+            if (linkRefreshes < 3 && (await this.tryRefreshLink(task, signal))) { linkRefreshes++; attempt--; continue; }
+            throw new FatalDownloadError(`下载凭证被拒绝（HTTP ${status}），下载链接可能已过期`, true);
+          }
           if (status === 404 || status === 410) throw new FatalDownloadError(`下载链接不存在或已失效（HTTP ${status}）`);
           throw new Error(`服务器返回 HTTP ${status}`);
         }
