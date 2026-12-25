@@ -1,0 +1,50 @@
+name: 💡 功能建议
+description: 提出新功能、体验优化或共创想法
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先描述**使用场景和想解决的问题**，再描述你希望的方案。也欢迎到 [Discussions › Ideas](https://github.com/mengyuruxing/PlumeDrive/discussions) 发起更开放的讨论。
+        注意：本项目**不接受**破解限速、绕过会员权益、批量滥用或黑产类需求。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题？
+      placeholder: "例如：同时下很多文件时，希望能统一限制总并发数，避免占满带宽…"
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的方案 / 交互
+      placeholder: "你希望界面或行为是什么样？有没有参考工具？"
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关模块
+      options:
+        - 极速解析 / 网盘文件
+        - 下载管理 / 下载引擎
+        - AI · MCP 接入
+        - 界面与动效
+        - 文档 / 安装 / 打包
+        - 其他
+    validations:
+      required: true
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: 是否愿意参与实现？
+      options:
+        - 愿意提 PR 实现
+        - 愿意协助设计/测试
+        - 暂时只能提建议
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息 / 截图
+      render: text

@@ -1,0 +1,77 @@
+name: 🐞 Bug 反馈
+description: 报告软件缺陷、崩溃、界面异常或与文档不符的行为
+title: "[Bug] "
+labels: ["bug", "needs-info"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索是否已有相同 Issue，并阅读 [README](https://github.com/mengyuruxing/PlumeDrive#readme) 与 [SECURITY.md](https://github.com/mengyuruxing/PlumeDrive/blob/main/SECURITY.md)。
+        ⚠️ **不要粘贴真实的 Cookie、Token、密码、手机号、身份证号或未脱敏的个人文件路径/分享链接。**
+  - type: checkboxes
+    id: prechecks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issues，没有找到相同问题
+          required: true
+        - label: 我已确认问题可以复现，并已尝试最新 Release 或最新 main 构建
+          required: true
+        - label: 我确认内容已脱敏，不包含真实账号凭证或隐私
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: PlumeDrive 版本与安装方式
+      placeholder: "例如 v0.1.0 Windows 便携版 / main 分支 3d98042 源码运行"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统与浏览器
+      placeholder: "例如 Windows 11 24H2；内置浏览器 / Edge 版本"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 极速解析
+        - 下载管理 / 下载引擎
+        - 网盘文件 / 转存
+        - AI · MCP 接入
+        - 账号 / 登录窗口 / 凭证库
+        - 桌面端外壳 / 构建打包
+        - 其他 / 不确定
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: 相关网盘平台（如适用）
+      placeholder: "例如 夸克 / 123 / 蓝奏 / OpenList / WebDAV"
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: "1. 打开…\n2. 点击…\n3. 期望发生…，实际发生…"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏后的日志 / 截图 / 报错文本
+      render: text
+      placeholder: "可粘贴控制台输出或拖入截图；务必打码 Cookie、Token、账号、本机用户名等"
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: 是否愿意参与修复？
+      options:
+        - 愿意提 PR 修复（欢迎在评论里说一声）
+        - 愿意协助测试/提供复现环境
+        - 暂时只能反馈
+    validations:
+      required: false

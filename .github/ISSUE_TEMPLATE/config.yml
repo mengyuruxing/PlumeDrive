@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 使用问答 / 配置分享 / 想法讨论（Discussions）
+    url: https://github.com/mengyuruxing/PlumeDrive/discussions
+    about: 不确定是不是 Bug、想交流用法或发起投票，欢迎来 Discussions
+  - name: 🔐 安全漏洞私下报告（Security Advisories）
+    url: https://github.com/mengyuruxing/PlumeDrive/security/advisories/new
+    about: 漏洞细节请勿公开提交 Issue，按 SECURITY.md 私下报告
+  - name: 🗺️ 共创路线图与贡献指南
+    url: https://github.com/mengyuruxing/PlumeDrive/blob/main/CONTRIBUTING.md
+    about: 先看看可以从哪里上手（ROADMAP.md / good first issue）

@@ -1,0 +1,78 @@
+name: 🔌 平台适配 / 解析失效
+description: 反馈某个网盘的解析/下载/列表失效，或申请适配新的网盘/桥接
+title: "[平台] "
+labels: ["platform-request", "needs-info"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        网盘官方协议经常变化，社区反馈是解析器能长期可用的关键。
+        ⚠️ **绝对不要在 Issue 中填写 Cookie、Token、密码、验证码、手机号或身份证号**；请用公开分享链接或测试资源演示。
+  - type: checkboxes
+    id: prechecks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issues，没有找到相同的平台问题
+          required: true
+        - label: 我确认不包含任何真实账号凭证或隐私信息
+          required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 类型
+      options:
+        - 已有平台解析失效
+        - 已有平台下载/列表失效
+        - 申请适配新网盘
+        - 桥接（OpenList / WebDAV）问题
+        - 其它
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: 平台名称
+      placeholder: "例如 夸克 / UC / 123 / 115 / 百度 / 迅雷 / 139 / 蓝奏 / 蓝奏优享 / 光鸭 / 某新网盘"
+    validations:
+      required: true
+  - type: dropdown
+    id: share_type
+    attributes:
+      label: 分享/资源类型（如适用）
+      options:
+        - 公开分享链接（无提取码）
+        - 分享链接 + 提取码
+        - 文件夹分享
+        - 个人网盘文件
+        - 直链 / 桥接
+        - 不确定
+    validations:
+      required: false
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象与复现步骤
+      placeholder: "例如：粘贴分享链接后提示「解析失败」；下载按钮无反应；只能看到第一页；错误文字是…"
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: 公开示例链接 / 测试说明（可选）
+      placeholder: "尽量使用公开分享、测试文件（如开源字体/示例图片），并说明是否需要登录态"
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息（版本、日志、上游线索）
+      placeholder: "PlumeDrive 版本、错误码/脱敏日志、是否在最新 main 复现；若知道 YunX 等上游已修复也欢迎贴 PR/提交号"
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: 是否愿意参与适配/修复？
+      options:
+        - 愿意提 PR（可以协助定位请求参数）
+        - 愿意提供公开测试链接/回归验证
+        - 暂时只能反馈
+    validations:
+      required: false

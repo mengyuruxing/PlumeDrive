@@ -8,6 +8,24 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 - **「不用手动 F12」的登录体验**（Electron 桌面版）：点击「网页登录」弹出网盘**官方登录页**，你在里面扫码或账号登录后，程序自动捕获 Cookie 并通过后端校验加密保存；同时支持**界面内二维码扫码登录**、OAuth 跳转登录与手动 Cookie/Token 粘贴，以及桥接本地 [OpenList](https://github.com/OpenListTeam/OpenList)（把 OpenList 已挂载的 40+ 存储直接接入进来）。
 - **苹果式毛玻璃动态设计**：多层半透明磨砂材质、环境流光、内高光折射边框、细腻颗粒噪点、Apple 风格 Spring 弹簧物理动效与 GSAP 波浪入场，支持深浅双主题与多组极光配色。
 
+## 宣传片
+
+[![PlumeDrive 云羽宣传片封面](docs/assets/promo-cover.jpg)](https://www.bilibili.com/video/BV1xjSYz5EMm)
+
+> 📺 B站竖屏宣传片（35s）：[我做了个开源小工具，让 AI 自己下载网盘文件，不用再手动搬运了](https://www.bilibili.com/video/BV1xjSYz5EMm)
+> 画面中解析列表为示例数据、下载任务为本地实测、AI 对话为示意；音色基于开源「大肥鱼 MeloTTS」声线经 IndexTTS2 零样本克隆合成（尹紫鹭幻想社 / CC BY-NC 4.0，仅非商业用途）。
+
+## 参与共创
+
+欢迎一起来共创！这是一个**社区驱动**的开源项目，Issue / PR / 文档 / 测试 / 平台回归样例都同样重要：
+
+- 🐞 **报告 Bug / 反馈解析失效 / 提功能建议**：用 [Issues](https://github.com/mengyuruxing/PlumeDrive/issues/new/choose) 里的模板（⚠️ 请脱敏，不要贴真实 Cookie / Token / 密码）；
+- 💬 **问答、配置分享、投票与想法**：来 [Discussions](https://github.com/mengyuruxing/PlumeDrive/discussions)；
+- 🗺️ **接下来做什么**：见 [ROADMAP.md](./ROADMAP.md)（标注 `good first issue` / `help wanted` 的任务最适合第一次贡献）；
+- 🤝 **提交 PR 前**：请读 [CONTRIBUTING.md](./CONTRIBUTING.md)（开发环境、适配新网盘步骤、代码结构、许可说明）；
+- 🛡️ **安全漏洞**：请按 [SECURITY.md](./SECURITY.md) 私下报告，不要公开提交 Issue；
+- 📜 **社区行为准则**：[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)。
+
 ## 给 AI 用（MCP 接入）
 
 打开「AI · MCP 接入」页，开启 MCP 服务（默认 `http://127.0.0.1:18923/mcp`）后：
@@ -61,10 +79,13 @@ pnpm dist
 ## 测试与下载引擎回归
 
 ```bash
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝等
+pnpm typecheck          # 全仓 TypeScript 类型检查（CI 会跑）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝等（9 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
 pnpm test:downloads     # 18 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```
+
+> 推送或提交 PR 到 `main` 时，GitHub Actions 会在 Windows runner 上自动执行 `pnpm typecheck` 与 `pnpm test`。
 
 `pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，以及本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
 
