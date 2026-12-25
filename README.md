@@ -79,13 +79,12 @@ pnpm dist
 ## 测试与下载引擎回归
 
 ```bash
-pnpm typecheck          # 全仓 TypeScript 类型检查（CI 会跑）
+pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
+pnpm typecheck          # 全仓 TypeScript 类型检查
 pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝等（9 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
 pnpm test:downloads     # 18 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```
-
-> 推送或提交 PR 到 `main` 时，GitHub Actions 会在 Windows runner 上自动执行 `pnpm typecheck` 与 `pnpm test`。
 
 `pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，以及本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
 

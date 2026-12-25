@@ -5,7 +5,7 @@
 ## 当前状态（v0.1.0，2026-12）
 
 - **已交付**：Windows 免安装便携版（AGPL-3.0-or-later）；12 个平台/桥接（夸克、UC、123、115、百度、迅雷、139 和彩云、蓝奏云、蓝奏优享版、光鸭、OpenList、WebDAV）；多线程 Range 分片断点续传下载；原生 MCP 服务（14 个工具，自动注入工具规范）；AES-256-GCM 本地凭证库；Electron 内嵌官方登录窗。
-- **质量基线**：`pnpm typecheck` 全仓通过；核心单测 9 项；隔离下载全场景回归 18 项；GitHub Actions Windows CI。
+- **质量基线**：`pnpm check`（全仓 typecheck + 核心单测 9 项）通过；隔离下载全场景回归 18 项；所有 PR 与 Release 均要求通过上述检查。
 - **已知边界**：仅交付 Windows 桌面包（源码为跨平台架构）；不破解会员限速/流量包；部分平台协议随官方更新容易失效（需要社区一起长期维护）；百度/115 等依赖有效登录态；macOS/Linux 尚无官方安装包。
 
 ## 共创原则（底线）
@@ -73,7 +73,7 @@
 ## 近期里程碑（不承诺日期）
 
 - **v0.1.x（持续）**：解析失效修复、依赖安全升级、文档与测试补全；把精选的 `good first issue` 清理掉。
-- **v0.2.0（探索中）**：下载设置面板（并发/限速/代理）、解析器健康检查与一键诊断、英文 README/界面雏形、CI 增加 `test:downloads` 或更多单测。
+- **v0.2.0（探索中）**：下载设置面板（并发/限速/代理）、解析器健康检查与一键诊断、英文 README/界面雏形、把 `pnpm check` 与更多回归测试接入 GitHub Actions。
 - **更远（ Ideas 征集 ）**：115 Open / 123 Open 官方 OAuth 驱动、插件化适配器、跨平台构建验证。
 
 > 有不同意见或更好的优先级？欢迎在 [Discussions › Ideas](../../discussions) 发起讨论，或在 [Issue](../../issues/new?template=feature_request.yml) 里提议。

@@ -11,6 +11,7 @@
     "dev:electron": "pnpm --filter @plumedrive/desktop dev",
     "build": "pnpm --filter @plumedrive/web build && node scripts/bundle-core.mjs && pnpm --filter @plumedrive/desktop build",
     "typecheck": "pnpm -r --if-present run typecheck",
+    "check": "pnpm typecheck && pnpm test",
     "test": "pnpm --filter @plumedrive/core test",
     "test:downloads": "node scripts/test-downloads-suite.cjs",
     "start": "node packages/core/dist/cli.js",

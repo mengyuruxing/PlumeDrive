@@ -38,13 +38,14 @@ pnpm install
 pnpm dev            # 同时启动后端核心（127.0.0.1:8787）与 Vite 前端（127.0.0.1:5173）
 pnpm desktop        # 启动 Electron 桌面端（缺构建产物时会先自动 pnpm build）
 pnpm typecheck      # 全仓 TypeScript 类型检查
-pnpm test           # 核心单元测试（Vitest）
+pnpm test           # 核心单元测试（Vitest，9 项）
+pnpm check          # 一键跑完 typecheck + test（提交 PR 前推荐）
 pnpm test:downloads # 18 项隔离下载全场景回归（不碰你的真实账号库/默认目录）
 pnpm build          # 构建前端 + 后端单文件内核 + Electron 主进程
 pnpm dist           # 本地离线打 Windows 便携包
 ```
 
-提交 PR 前至少保证 `pnpm typecheck` 与 `pnpm test` 通过；改动下载引擎或适配器时请补跑 `pnpm test:downloads` 并在 PR 里写明结果（Windows / macOS / Linux 源码运行均欢迎反馈，交付物目前只提供 Windows 便携版）。
+提交 PR 前至少保证 `pnpm check` 通过；改动下载引擎或适配器时请补跑 `pnpm test:downloads` 并在 PR 里写明结果（Windows / macOS / Linux 源码运行均欢迎反馈，交付物目前只提供 Windows 便携版）。
 
 ## 代码结构速览
 
@@ -79,7 +80,7 @@ API_CONTRACT.md REST / MCP 接口约定（改接口时请同步更新）
 1. Fork 本仓库并基于 `main` 切分支：`feat/xxx`、`fix/xxx`、`docs/xxx`。
 2. 一个 PR 尽量只解决一件事；UI 改动请附前后对比截图（注意脱敏）。
 3. 按模板填写 PR 描述：变更说明、关联 Issue、验证记录（命令 + 结果）、是否含敏感信息、是否同意以 AGPL-3.0-or-later 发布。
-4. `pnpm typecheck` 与 `pnpm test` 需通过；CI 会在 Windows runner 上再跑一遍。
+4. `pnpm check`（`typecheck` + `test`）需通过；改动下载引擎或适配器时请加跑 `pnpm test:downloads` 并在 PR 里写明结果。
 5. 维护者会尽快查看；如果 3 天没有回应，可以在 PR 下礼貌 ping 一次。
 
 ## 提交规范
