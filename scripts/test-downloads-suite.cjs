@@ -12,9 +12,11 @@ const { pathToFileURL } = require("node:url");
 
 const root = path.resolve(__dirname, "..");
 const portableBundle = path.join(root, "release/PlumeDrive/resources/core-dist/index.js");
-const coreBundle = fs.existsSync(portableBundle)
-  ? portableBundle
-  : path.join(root, "packages/core/dist-bundle/index.js");
+const coreBundle = process.env.PLUME_CORE_BUNDLE
+  ? path.resolve(process.env.PLUME_CORE_BUNDLE)
+  : fs.existsSync(portableBundle)
+    ? portableBundle
+    : path.join(root, "packages/core/dist-bundle/index.js");
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -525,7 +527,9 @@ async function main() {
       return { detected: JSON.stringify(det.parsed).slice(0, 100) };
     });
   } finally {
-    fs.writeFileSync(path.join(root, "screenshots/download-suite-local.json"), JSON.stringify({ baseUrl: base, results, pass: results.filter((r) => r.ok).length, total: results.length }, null, 2), "utf8");
+    const reportDir = path.join(root, "screenshots");
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, "download-suite-local.json"), JSON.stringify({ baseUrl: base, results, pass: results.filter((r) => r.ok).length, total: results.length }, null, 2), "utf8");
     await plume.close().catch(() => {});
     mockServer.close();
   }

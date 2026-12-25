@@ -1,5 +1,7 @@
 /**
  * 统一 HTTP 客户端封装（基于 undici，支持代理、超时、Cookie 合并、重定向）
+ * 内置按 scope（网盘+账号）共享的轻量 Pacer：最小请求间隔、429/503 与网络错误指数退避 + 抖动、尊重 Retry-After。
+ * 设计参考 rclone lib/pacer（MIT）：令牌槽位预约 + 惩罚冷却窗口，请求本体并发执行。
  */
 import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from "undici";
 
@@ -12,6 +14,22 @@ export interface HttpRequestOptions {
   /** 返回原始 ArrayBuffer（二进制场景） */
   responseType?: "auto" | "json" | "text" | "arraybuffer";
   proxy?: string;
+  /** 429/503/网络抖动最大自动重试次数（默认 2，设 0 可关闭重试） */
+  maxRetries?: number;
+}
+
+export interface HttpClientOptions {
+  proxy?: string;
+  /** 共享限速/退避状态的维度（如 "quark:accountId"），同 scope 的多个 HttpClient 实例共用节奏 */
+  scopeKey?: string;
+  /** 同 scope 两次请求的最小间隔（毫秒），默认 100ms */
+  minIntervalMs?: number;
+  /** 默认重试次数，默认 2 */
+  maxRetries?: number;
+  /** 指数退避基数（毫秒），默认 600 */
+  baseBackoffMs?: number;
+  /** 单次退避上限（毫秒），默认 15000 */
+  maxBackoffMs?: number;
 }
 
 export interface HttpResponse<T = unknown> {
@@ -54,11 +72,102 @@ export function mergeCookieString(existing: string, setCookieHeaders: string[]):
   return Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
+interface PacerState {
+  /** 下一个允许发出的槽位时间戳 */
+  nextSlotAt: number;
+  /** 服务端限流冷却截止（所有该 scope 请求在冷却结束前都要等待） */
+  cooldownUntil: number;
+  /** 当前基础间隔（遇到限流会临时抬升，成功后逐步回落） */
+  intervalMs: number;
+  /** 预约链：保证并发请求预约到的槽位互不重叠 */
+  chain: Promise<void>;
+}
+
+const pacerStates = new Map<string, PacerState>();
+
+function getPacerState(key: string): PacerState {
+  let s = pacerStates.get(key);
+  if (!s) {
+    s = { nextSlotAt: 0, cooldownUntil: 0, intervalMs: 0, chain: Promise.resolve() };
+    pacerStates.set(key, s);
+  }
+  return s;
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryAfterMs(value: string | undefined): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return Math.max(0, Math.round(Number(trimmed) * 1000));
+  }
+  const ts = Date.parse(trimmed);
+  if (Number.isFinite(ts)) return Math.max(0, ts - Date.now());
+  return null;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
+function isRetryableNetworkError(err: unknown): boolean {
+  const e = err as { name?: string; code?: string; cause?: { code?: string }; message?: string } | null;
+  if (!e) return false;
+  if (e.name === "TimeoutError" || e.name === "AbortError") return true;
+  const code = String(e.code || e.cause?.code || "");
+  if (/UND_ERR|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EPIPE|SOCKET/i.test(code)) return true;
+  // undici fetch failed 包装在 TypeError 中
+  return e.name === "TypeError" && /fetch failed|terminated|other side closed|network/i.test(String(e.message || ""));
+}
+
 export class HttpClient {
-  constructor(private defaultProxy?: string) {}
+  private readonly opts: HttpClientOptions;
+
+  constructor(defaultProxyOrOptions?: string | HttpClientOptions) {
+    this.opts = typeof defaultProxyOrOptions === "object" && defaultProxyOrOptions !== null
+      ? { ...defaultProxyOrOptions }
+      : { proxy: defaultProxyOrOptions };
+  }
+
+  private get defaultProxy(): string | undefined {
+    return this.opts.proxy;
+  }
 
   withProxy(proxy?: string): HttpClient {
-    return new HttpClient(proxy || this.defaultProxy);
+    return new HttpClient({ ...this.opts, proxy: proxy || this.defaultProxy });
+  }
+
+  /** 预约一个发送槽位：遵守同 scope 最小间隔与限流冷却，返回本次预约完成后使用的最小间隔 */
+  private reserveSlot(state: PacerState, minIntervalMs: number): Promise<void> {
+    const slot = state.chain.then(async () => {
+      const now = Date.now();
+      const earliest = Math.max(state.nextSlotAt, state.cooldownUntil);
+      const startAt = Math.max(now, earliest);
+      const interval = Math.max(minIntervalMs, state.intervalMs || 0);
+      state.nextSlotAt = startAt + interval;
+      await sleep(startAt - now);
+    });
+    state.chain = slot.catch(() => {});
+    return slot;
+  }
+
+  private noteResult(state: PacerState, baseInterval: number, ok: boolean, retryAfterMs: number | null, baseBackoffMs: number, maxBackoffMs: number, attempt: number): void {
+    if (ok) {
+      state.intervalMs = Math.max(baseInterval, Math.round((state.intervalMs || baseInterval) * 0.7));
+      state.nextSlotAt = Math.min(state.nextSlotAt, Date.now() + state.intervalMs);
+      return;
+    }
+    // 失败退避：优先 Retry-After，其次指数退避 + 抖动；同时抬高整个 scope 的节奏并设置冷却窗口
+    const exp = Math.min(maxBackoffMs, baseBackoffMs * Math.pow(2, Math.min(attempt, 6)));
+    const jitter = Math.floor(Math.random() * Math.min(500, exp * 0.25 + 50));
+    const backoff = retryAfterMs !== null ? Math.min(maxBackoffMs * 2, Math.max(retryAfterMs, 200)) : exp + jitter;
+    state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + Math.min(backoff, maxBackoffMs * 2));
+    state.intervalMs = Math.min(2000, Math.max(state.intervalMs || baseInterval, baseInterval * Math.pow(2, Math.min(attempt + 1, 4))));
   }
 
   async request<T = unknown>(url: string, opts: HttpRequestOptions = {}): Promise<HttpResponse<T>> {
@@ -71,46 +180,83 @@ export class HttpClient {
       proxy,
     } = opts;
 
+    const maxRetries = Math.max(0, Math.min(8, opts.maxRetries ?? this.opts.maxRetries ?? 2));
+    const baseInterval = Math.max(0, this.opts.minIntervalMs ?? 120);
+    const baseBackoffMs = Math.max(100, this.opts.baseBackoffMs ?? 600);
+    const maxBackoffMs = Math.max(baseBackoffMs, this.opts.maxBackoffMs ?? 15000);
+    const scopeKey = this.opts.scopeKey;
+    let state: PacerState | undefined;
+    try {
+      const key = scopeKey || `host:${new URL(url).host}`;
+      state = getPacerState(key);
+    } catch {
+      state = undefined;
+    }
+
     const dispatcher = getProxyAgent(proxy || this.defaultProxy);
-    const resp = await undiciFetch(url, {
-      method,
-      headers,
-      body: body as never,
-      dispatcher,
-      redirect: "follow",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    let lastError: unknown = null;
 
-    const setCookies =
-      (resp.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
-    const h: Record<string, string> = {};
-    resp.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
-    if (setCookies.length) h["set-cookie"] = setCookies.join("; ");
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (state && (baseInterval > 0 || state.intervalMs > 0 || state.cooldownUntil > Date.now())) {
+        await this.reserveSlot(state, baseInterval);
+      }
 
-    let data: unknown;
-    if (responseType === "arraybuffer") {
-      data = await resp.arrayBuffer();
-    } else {
-      const text = await resp.text();
-      if (responseType === "text") {
-        data = text;
-      } else {
-        const ct = (h["content-type"] || "").toLowerCase();
-        if (ct.includes("json") || text.trim().startsWith("{") || text.trim().startsWith("[")) {
-          try { data = JSON.parse(text); } catch { data = text; }
+      try {
+        const resp = await undiciFetch(url, {
+          method,
+          headers,
+          body: body as never,
+          dispatcher,
+          redirect: "follow",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+
+        const setCookies =
+          (resp.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+        const h: Record<string, string> = {};
+        resp.headers.forEach((v, k) => { h[k.toLowerCase()] = v; });
+        if (setCookies.length) h["set-cookie"] = setCookies.join("; ");
+
+        let data: unknown;
+        if (responseType === "arraybuffer") {
+          data = await resp.arrayBuffer();
         } else {
-          data = text;
+          const text = await resp.text();
+          if (responseType === "text") {
+            data = text;
+          } else {
+            const ct = (h["content-type"] || "").toLowerCase();
+            if (ct.includes("json") || text.trim().startsWith("{") || text.trim().startsWith("[")) {
+              try { data = JSON.parse(text); } catch { data = text; }
+            } else {
+              data = text;
+            }
+          }
         }
+
+        const result: HttpResponse<T> = {
+          status: resp.status,
+          ok: resp.status >= 200 && resp.status < 300,
+          url: resp.url || url,
+          headers: h,
+          data: data as T,
+        };
+
+        const retryAfterMs = parseRetryAfterMs(h["retry-after"]);
+        if (isRetryableStatus(resp.status) && attempt < maxRetries) {
+          if (state) this.noteResult(state, baseInterval, false, retryAfterMs, baseBackoffMs, maxBackoffMs, attempt);
+          continue;
+        }
+        if (state) this.noteResult(state, baseInterval, !isRetryableStatus(resp.status), retryAfterMs, baseBackoffMs, maxBackoffMs, attempt);
+        return result;
+      } catch (err) {
+        lastError = err;
+        if (!isRetryableNetworkError(err) || attempt >= maxRetries) throw err;
+        if (state) this.noteResult(state, baseInterval, false, null, baseBackoffMs, maxBackoffMs, attempt);
       }
     }
 
-    return {
-      status: resp.status,
-      ok: resp.status >= 200 && resp.status < 300,
-      url: resp.url || url,
-      headers: h,
-      data: data as T,
-    };
+    throw lastError || new Error("HTTP 请求重试耗尽");
   }
 
   async getJson<T = any>(url: string, headers?: Record<string, string>, timeoutMs = 30000): Promise<T> {
