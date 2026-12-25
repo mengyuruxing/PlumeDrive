@@ -23,6 +23,7 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 - 💬 **问答、配置分享、投票与想法**：来 [Discussions](https://github.com/mengyuruxing/PlumeDrive/discussions)；
 - 🗺️ **接下来做什么**：见 [ROADMAP.md](./ROADMAP.md)（标注 `good first issue` / `help wanted` 的任务最适合第一次贡献）；
 - 🤝 **提交 PR 前**：请读 [CONTRIBUTING.md](./CONTRIBUTING.md)（开发环境、适配新网盘步骤、代码结构、许可说明）；
+- 🔒 **协作模式与权限边界**：本项目为 **主管者负责制**——外部贡献以 Issue / Discussions / Fork + PR 参与；只有维护者拥有仓库写权限与合并决定权，`main` 已开启分支保护（必须 PR、需维护者批准、禁止强推/删除），详见 [GOVERNANCE.md](./GOVERNANCE.md)；
 - 🛡️ **安全漏洞**：请按 [SECURITY.md](./SECURITY.md) 私下报告，不要公开提交 Issue；
 - 📜 **社区行为准则**：[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)。
 

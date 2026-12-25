@@ -63,12 +63,13 @@
 - 平台登录教程、常见错误百科、FAQ、视频/图文共创内容（欢迎投稿到 Discussions 的 Show and tell）；
 - 发布流程与校验说明（Release digest / SHA-256 校验脚本）。
 
-## 方向六：社区与发布节奏（维护者负责，欢迎监督）
+## 方向六：治理与发布节奏（维护者负责，欢迎监督）
 
+- **治理模式**：主管者负责制（见 [GOVERNANCE.md](./GOVERNANCE.md)）——外部贡献通过 Issue / Discussions / Fork + PR 参与，仓库写权限与合并决定权只在维护者；`main` 开启分支保护（PR + 维护者批准 + 解决评论 + 禁强推/删除）；
 - **Triage**：新 Issue 尽量 72 小时内首次回应，标注 `bug` / `platform-request` / `good first issue` 等标签；
 - **发布**：按 SemVer 思路，解析修复走 `0.1.x` 补丁版，含新能力/界面调整走 `0.x` 次版本；重要变更写进 Release notes；
 - **贡献者致谢**：每个 Release 的 Release notes 列出贡献者（代码、解析样本、文档、测试、反馈都算）；
-- **治理**：重大方向变更（例如新增默认联网行为、数据格式变化）先在 Discussions 或 Issue 里公开讨论再实施。
+- **治理透明**：重大方向变更（例如新增默认联网行为、数据格式变化）先在 Discussions 或 Issue 里公开讨论再实施；路线图最终由维护者拍板并公开说明理由。
 
 ## 近期里程碑（不承诺日期）
 
