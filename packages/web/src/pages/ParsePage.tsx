@@ -75,9 +75,9 @@ function totalStats(item: ParseItem): { count: number; size: number } {
       size += f.size || 0;
     }
   }
-  // 已加载的子目录
-  for (const [, fc] of item.cache) {
-    if (!fc.loaded) continue;
+  // 已加载的子目录（跳过 ROOT 缓存，其内容与顶层 res.files 相同，避免重复计数）
+  for (const [cacheKey, fc] of item.cache) {
+    if (cacheKey === ROOT || !fc.loaded) continue;
     for (const f of fc.files) {
       if (item.selected.has(f.id)) {
         count++;
@@ -721,12 +721,12 @@ export function ParsePage() {
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
               >
                 <div className="dock-row">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 260px", minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 320px", minWidth: 0, flexWrap: "wrap", rowGap: 8 }}>
                     <FolderOpen size={16} style={{ color: "var(--accent-1)", flex: "none" }} />
                     <span style={{ fontSize: 12.5, fontWeight: 620, color: "var(--text-2)", flex: "none" }}>保存到</span>
                     <input
                       className="input sm mono"
-                      style={{ flex: 1, minWidth: 120 }}
+                      style={{ flex: "1 1 160px", minWidth: 140 }}
                       value={targetDir}
                       placeholder={settings.downloadDir || "默认下载目录"}
                       onChange={(e) => setTargetDir(e.target.value)}

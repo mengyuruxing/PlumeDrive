@@ -180,6 +180,9 @@
 .dash-list-row:hover { background: var(--glass-bg-soft); }
 .account-actions .btn { white-space: nowrap; }
 .btn { white-space: nowrap; }
+/* 操作栏内部允许换行，避免窄宽度下按钮溢出压住「已选 N 项」文本 */
+.action-dock .dock-row { flex-wrap: wrap; row-gap: 10px; align-items: center; }
+.action-dock .dock-row > div { min-width: 0; flex-wrap: wrap; }
 
 /* 弹窗底色更实，避免底层文字/按钮透过毛玻璃造成视觉重叠 */
 html[data-theme="dark"] .modal-panel { background: linear-gradient(160deg, rgba(31, 35, 56, 0.96), rgba(20, 23, 38, 0.97)) !important; }
