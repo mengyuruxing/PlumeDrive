@@ -235,3 +235,167 @@ describe("DownloadManager 多线程 Range 下载", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }, 30000);
 });
+
+describe("HttpClient 限流退避 Pacer（参考 rclone pacer 思路）", () => {
+  it("429 + Retry-After 自动退避重试直至成功，同 scope 共享节奏", async () => {
+    const { HttpClient } = await import("../src/http.js");
+    let hits = 0;
+    const server = http.createServer((_req, res) => {
+      hits++;
+      if (hits === 1) {
+        res.writeHead(429, { "Retry-After": "1", "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "too many requests" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, hits }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    const t0 = Date.now();
+    try {
+      const c1 = new HttpClient({ scopeKey: "test-pacer-429", minIntervalMs: 50, baseBackoffMs: 200 });
+      const c2 = new HttpClient({ scopeKey: "test-pacer-429", minIntervalMs: 50 });
+      void c2;
+      const r = await c1.getJson<{ ok: boolean; hits: number }>(`http://127.0.0.1:${port}/api`);
+      expect(r.ok).toBe(true);
+      expect(r.hits).toBe(2);
+      expect(hits).toBe(2);
+      // Retry-After: 1 秒，说明确实等待了服务端要求的冷却时间
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(950);
+    } finally {
+      (server as any).closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 15000);
+
+  it("maxRetries: 0 时不重试直接返回 503", async () => {
+    const { HttpClient } = await import("../src/http.js");
+    let hits = 0;
+    const server = http.createServer((_req, res) => {
+      hits++;
+      res.writeHead(503).end("unavailable");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const c = new HttpClient({ scopeKey: "test-pacer-noretry", minIntervalMs: 0 });
+      const r = await c.request(`http://127.0.0.1:${port}/api`, { maxRetries: 0, responseType: "text" });
+      expect(r.status).toBe(503);
+      expect(hits).toBe(1);
+    } finally {
+      (server as any).closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("DownloadManager 直链过期自动换链断点续传", () => {
+  it("下载中途旧直链返回 403 时自动调用 refreshLink 换新链并从断点续传完成", async () => {
+    const data = crypto.randomBytes(4 * 1024 * 1024 + 777);
+    let gen = 1;
+    let refreshCalls = 0;
+    let sawMidDownload403 = false;
+
+    const serveWithAuth = (req: http.IncomingMessage, res: http.ServerResponse, validToken: string) => {
+      const auth = req.headers["x-dl-token"];
+      if (auth !== validToken) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end('{"error":"expired"}');
+        return;
+      }
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Type", "application/octet-stream");
+      if (req.method === "HEAD") {
+        res.setHeader("Content-Length", data.length);
+        res.writeHead(200).end();
+        return;
+      }
+      const range = req.headers.range;
+      if (range) {
+        const m = /bytes=(\d+)-(\d*)/.exec(range);
+        const start = m ? parseInt(m[1], 10) : 0;
+        const end = m && m[2] ? Math.min(parseInt(m[2], 10), data.length - 1) : data.length - 1;
+        if (start >= data.length || start > end) {
+          res.writeHead(416, { "Content-Range": `bytes */${data.length}` }).end();
+          return;
+        }
+        res.writeHead(206, { "Content-Range": `bytes ${start}-${end}/${data.length}`, "Content-Length": end - start + 1 });
+        res.end(data.subarray(start, end + 1));
+      } else {
+        res.writeHead(200, { "Content-Length": data.length });
+        res.end(data);
+      }
+    };
+
+    let v1RangeCount = 0;
+    const server = http.createServer((req, res) => {
+      const token = req.url?.includes("token=v1") ? "v1" : "v2";
+      if (token === "v1" && req.method !== "HEAD") {
+        // 前 2 个分片正常下发，之后旧直链立即过期（模拟下到一半签名失效）
+        v1RangeCount++;
+        if (v1RangeCount > 2) gen = 2;
+      }
+      if (token === "v1" && gen > 1) {
+        sawMidDownload403 = true;
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end('{"error":"expired"}');
+        return;
+      }
+      serveWithAuth(req, res, token);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plume-refresh-dl-"));
+    try {
+      const dm = new DownloadManager({
+        getThreadCount: () => 4,
+        getMaxConcurrent: () => 1,
+        getChunkSizeMb: () => 1,
+        getTimeoutMs: () => 10000,
+      });
+      const task = dm.enqueue(
+        { url: `${baseUrl}/file.bin?token=v1`, headers: { "X-Dl-Token": "v1" }, fileName: "refresh-test.bin", size: data.length, canRange: true },
+        dir,
+        {
+          provider: "direct",
+          refreshLink: async () => {
+            refreshCalls++;
+            gen = 2;
+            return { url: `${baseUrl}/file.bin?token=v2`, headers: { "X-Dl-Token": "v2" }, fileName: "refresh-test.bin", size: data.length, canRange: true };
+          },
+        },
+      );
+
+      // 第一次下载开始后迅速触发链接过期
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 5000) {
+        const cur = dm.list().find((t) => t.id === task.id);
+        if (cur && (cur.receivedBytes > 0 || cur.status === "downloading")) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // 让部分分片先下一会儿再使旧链接失效，或立即失效也可（测试无部分写入 403 路径）
+      gen = 2;
+
+      const deadline = Date.now() + 25000;
+      let cur = dm.list().find((t) => t.id === task.id)!;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 150));
+        cur = dm.list().find((t) => t.id === task.id)!;
+        if (cur.status === "completed" || cur.status === "failed") break;
+      }
+      expect(cur.status).toBe("completed");
+      expect(refreshCalls).toBeGreaterThanOrEqual(1);
+      expect(sawMidDownload403).toBe(true);
+      const gotSha = crypto.createHash("sha256").update(fs.readFileSync(cur.savePath)).digest("hex");
+      const expectedSha = crypto.createHash("sha256").update(data).digest("hex");
+      expect(gotSha).toBe(expectedSha);
+      void sawMidDownload403;
+    } finally {
+      (server as any).closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+});

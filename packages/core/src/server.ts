@@ -242,7 +242,11 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
   }
 
   const makeCtx = (account?: StoredAccount): AdapterContext => ({
-    http: new HttpClient(settings.proxy || undefined),
+    http: new HttpClient({
+      proxy: settings.proxy || undefined,
+      scopeKey: account ? `${account.provider}:${account.id}` : undefined,
+      minIntervalMs: account ? 120 : 80,
+    }),
     account,
   });
 
@@ -561,7 +565,16 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
           const task = downloadManager.enqueue(
             { ...l, fileName: l.fileName || matched?.name || "download.bin" },
             saveDir,
-            { provider: rec.view.provider, accountId: rec.view.accountId },
+            {
+              provider: rec.view.provider,
+              accountId: rec.view.accountId,
+              refreshLink: matched ? async () => {
+                const freshAccount = (rec.view.accountId ? accounts.get(rec.view.accountId) : undefined) || rec.account;
+                const freshLinks = await rec.adapter.getShareDownloadLinks(makeCtx(freshAccount), rec.context, [matched]);
+                const picked = findMatchingFileBySource(l, freshLinks) || freshLinks[0];
+                return picked ? { ...picked, fileName: picked.fileName || matched.name } : null;
+              } : undefined,
+            },
           );
           tasks.push(task);
         }
@@ -731,6 +744,11 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
           tasks.push(downloadManager.enqueue({ ...l, fileName: l.fileName || matched?.name || "file.bin" }, saveDir, {
             provider: stored.provider,
             accountId: stored.id,
+            refreshLink: matched && ad.getAccountFileDownloadLinks ? async () => {
+              const freshStored = accounts.get(stored.id) || stored;
+              const freshLinks = await ad.getAccountFileDownloadLinks!(makeCtx(freshStored), [matched]);
+              return freshLinks[0] || null;
+            } : undefined,
           }));
         }
       }
@@ -904,6 +922,10 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
   function publicAccount(acc: StoredAccount): AccountInfo {
     const { secret: _secret, ...rest } = acc;
     return rest;
+  }
+
+  function findMatchingFileBySource(orig: DownloadLinkInfo, fresh: DownloadLinkInfo[]): DownloadLinkInfo | undefined {
+    return fresh.find((x) => x.fileName === orig.fileName) || fresh[0];
   }
 
   function findMatchingFile(l: DownloadLinkInfo, batch: RemoteFile[]): RemoteFile | undefined {
