@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { patchExeIcon } from "../tools/patch-exe-icon.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const pnpmDir = path.join(root, "node_modules", ".pnpm");
@@ -55,7 +56,9 @@ fs.cpSync(path.join(root, "packages/core/dist-bundle"), path.join(stagingDir, "r
 fs.cpSync(path.join(root, "packages/web/dist"), path.join(stagingDir, "resources/web-dist"), { recursive: true });
 fs.cpSync(path.join(root, "LICENSE"), path.join(stagingDir, "LICENSE-PlumeDrive-AGPL-3.0.txt"));
 const iconPng = path.join(root, "packages/desktop/build/icon.png");
-if (fs.existsSync(iconPng)) fs.cpSync(iconPng, path.join(stagingDir, "resources/icon.png"));
+if (fs.existsSync(iconPng)) fs.cpSync(iconPng, path.join(stagingDir, "resources", "icon.png"));
+const iconIco = path.join(root, "packages/desktop/build/icon.ico");
+if (fs.existsSync(iconIco)) fs.cpSync(iconIco, path.join(stagingDir, "resources", "icon.ico"));
 
 fs.renameSync(path.join(stagingDir, "electron.exe"), path.join(stagingDir, "PlumeDrive.exe"));
 
@@ -64,6 +67,11 @@ if (fs.existsSync(stagingNamed)) {
   fs.rmSync(stagingNamed, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 fs.renameSync(stagingDir, stagingNamed);
+
+// 将「羽锋」图标与版本信息写进 PlumeDrive.exe PE 资源（纯 JS 离线完成，不依赖 rcedit / winCodeSign）
+console.log("[Portable] 2.5/4 嵌入 exe 图标与版本信息…");
+const iconInfo = patchExeIcon(path.join(stagingNamed, "PlumeDrive.exe"), iconIco);
+console.log("[Portable] exe 图标资源已更新：", JSON.stringify(iconInfo));
 
 console.log("[Portable] 3/4 压缩便携 ZIP 包…");
 const zipPath = path.join(outRoot, "PlumeDrive-0.1.0-Windows-x64-Portable.zip");

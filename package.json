@@ -20,6 +20,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "pe-library": "0.4.1",
+    "resedit": "1.7.2",
     "tsx": "latest",
     "typescript": "^5.9.0",
     "vitest": "latest"
