@@ -2,6 +2,34 @@
 
 本项目遵循语义化版本（Semantic Versioning）思路记录公开变更。本文件从 **v0.2.0** 开始记录；更早版本未在此文件回溯整理。
 
+## [0.2.2] - 2026-12-26
+
+### 核心升级：一键更新内置「多源元数据 + 自动测速选镜像 + 失败自动换源 + 强校验 SHA-256」
+
+- **多源版本检查**：并发请求 GitHub 官方 API、官方 Release 网页（302 拿 tag + `expanded_assets` 解析每资产 `sha256:` 摘要，不占 API 配额）与内置镜像 API/网页；官方源任一成功立即采用，官方全挂时才用镜像元数据，并要求同一 tag 被 ≥2 个不同镜像主机确认。
+- **可信 SHA-256（绝不盲装）**：官方一致优先；官方摘要不全时并发补拉官方与镜像 `SHA256SUMS.txt`；纯镜像场景要求 ≥2 个不同镜像主机给出相同 SHA-256，单镜像或冲突拒绝（`PACKAGE_DIGEST_MISSING`，前端禁用一键更新并说明原因）。
+- **测速选源 + 自动换源**：并发 `Range: bytes=0-1023` 探测官方与各镜像（校验 ZIP 魔数，拦截把 HTML 错误页当 200 返回的失效镜像）按延迟排序；逐源流式下载，连接 12 秒 / 20 秒无新数据停滞 / 有备选源时首字节 20 秒后平均低于 64KB/s 持续低速 都立即换下一个源；每个源下载后强校验 SHA-256，不一致立即删包换源。Windows 上最后追加一次 PowerShell `Invoke-WebRequest`（系统证书/代理）下载官方直链兜底，同样必须通过 SHA-256。
+- **下载进度与后台结果可见**：新增 `GET /api/update/status`；前端显示当前源、百分比、MB、速度与上次后台更新结果（`dataDir/update-status.txt`，中文错误用 UTF-8 Base64 保存）。
+- **下载源偏好设置**：`AppSettings.updateMirror` = `'auto'`（默认）/ `'official'` / 自定义 HTTPS 前缀（仅回环地址允许 HTTP）；`PUT /api/settings` 对非法值返回 `BAD_SETTING` 400；界面「版本与在线更新」卡片新增下拉选择、自定义输入与保存按钮。
+- **保留的旧能力**：官方接口在 Windows 上仍保留 PowerShell `Invoke-RestMethod` 回退；便携版布局校验、`.git` 目录拒绝、`UPDATE_NOT_SUPPORTED` / `CONFIRM_REQUIRED` / `FORBIDDEN_ORIGIN` 等边界不变。
+- 内置镜像 `gh-proxy.com`、`ghproxy.net` 为 2026-12-26 实测可用，属于第三方传输通道，可能随时失效；失效时会自动回退官方与其他源，绝不跳过哈希校验。
+
+### 修复的真实 bug
+
+- `check()` 在返回 `snapshot()` 之前没有把 `checking` 复位（`finally` 在返回后执行），前端拿到的 `checking` 永远是 `true`；现在成功/失败都会先复位再返回。
+- 上次检查失败后 10 分钟内的缓存会掩盖错误、不重试；现在失败结果不缓存。
+- `runPowerShell` 使用 `-Command` 且未设置输出编码，中文 Windows 下输出易乱码；改为 `-EncodedCommand`（UTF-16LE Base64）并前置 `[Console]::OutputEncoding = UTF8`。
+- 更新脚本在旧主进程退出后可能仍有本安装目录 `PlumeDrive.exe` 残留子进程占用文件；现在按 `ExecutablePath` 精确匹配本安装目录并清理（不碰其他目录的进程）。
+- 替换完成后核对 `resources/app/package.json` 版本号，防止错误暂存目录被静默装入。
+- 下载写入流异步 `error`（磁盘满/权限）未接管会崩掉后端进程；现接管并中止换源。
+- 更新进行中调用 `check()` 现在只返回进度快照，不发起新的检查请求。
+
+### 验证记录（v0.2.2）
+
+- 本机 Windows 11 x64：`pnpm --config.verify-deps-before-run=false typecheck` 通过（core / desktop / web）；`pnpm --filter @plumedrive/core test` 30/30（新增 11 条离线单测：镜像偏好与 URL 白名单、`SHA256SUMS`/`expanded_assets` 解析、可信 SHA-256 判定、官方 API 403 → 官方网页、官方全挂 → 双镜像交叉核对/单镜像拒绝、坏包换源与缺摘要拒绝、持续低速换源、`checking` 复位/失败不缓存、`update-status.txt` 中文解码/超时、更新中 `check` 只回快照、脚本状态写入与残留子进程清理、`/api/update/status` 与 `PUT /api/settings` 校验）；`node scripts/test-downloads-suite.cjs` 见下方补充。
+- 真实公网一键更新 E2E 与安装记录见下方补充。
+- 未覆盖：Windows 10、其他机器/账户、安装版（非便携版）、macOS / Linux、ARM64、企业代理 / 自签证书环境、杀毒软件拦截文件替换、所有镜像同时失效的场景；内置镜像可用性仅验证 2026-12-26 当时状态。
+
 ## [0.2.1] - 2026-12-26
 
 ### 变更

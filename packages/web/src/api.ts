@@ -65,9 +65,18 @@ export interface UpdateInfo {
   assetName: string;
   assetSize: number;
   hasPackageAsset: boolean;
+  assetDigestTrusted?: boolean;
   releaseUrl: string;
   releaseNotes: string;
   publishedAt: string;
+  sourceLabel?: string;
+  mirrorUsed?: string;
+  progress?: number | null;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  speedBps?: number;
+  mirrorMode?: string;
+  lastResult?: { state: string; version: string; message: string; time: number } | null;
   error: string;
   stage: string;
   mode: UpdateMode;
@@ -80,6 +89,7 @@ export interface UpdateApplyResult {
   ok: boolean;
   restarting: boolean;
   version: string;
+  mirrorUsed?: string;
   message: string;
 }
 
@@ -253,6 +263,8 @@ export const api = {
   // ── 版本与在线更新 ──────────────────────────────────────────
   updateCheck: (force = false) =>
     request<{ ok: boolean; updateInfo: UpdateInfo }>("GET", `/api/update/check${force ? "?force=1" : ""}`, undefined, { timeoutMs: 45000 }),
+  updateStatus: () =>
+    request<{ ok: boolean; updateInfo: UpdateInfo }>("GET", "/api/update/status", undefined, { timeoutMs: 8000 }),
   updateApply: () =>
     request<UpdateApplyResult>("POST", "/api/update/apply", { confirmed: true }, { timeoutMs: 20 * 60 * 1000 }),
 

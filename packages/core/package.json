@@ -1,6 +1,6 @@
 {
   "name": "@plumedrive/core",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "main": "src/index.ts",

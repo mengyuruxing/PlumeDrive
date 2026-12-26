@@ -175,7 +175,7 @@ export function ToolsPage() {
             <BrandLogo size={44} glow />
             <div>
               <div className="fw-700 text-base">PlumeDrive 云羽网盘</div>
-              <div className="text-xs text-3">版本 {overview?.version || "0.2.1"} · AGPL-3.0-or-later 开源</div>
+              <div className="text-xs text-3">版本 {overview?.version || "0.2.2"} · AGPL-3.0-or-later 开源</div>
             </div>
           </div>
           <div className="kv-grid mt-4 text-xs">
@@ -215,17 +215,32 @@ function updateModeText(mode: UpdateInfo["mode"]): string {
   }
 }
 
-/** 版本与在线更新卡片：检查 GitHub 官方 Release，并在 Windows 便携版中一键下载、校验、重启完成更新 */
+/** 版本与在线更新卡片：多源检查 Release，Windows 便携版自动测速选镜像 + 强校验 SHA-256 后一键更新并自动重启 */
 function UpdateCard() {
-  const { overview, toast } = useApp();
+  const { overview, toast, settings, saveSettings } = useApp();
   const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [live, setLive] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [restarting, setRestarting] = useState(false);
-  const [stage, setStage] = useState("");
   const [error, setError] = useState("");
+  const [mirrorSel, setMirrorSel] = useState<"auto" | "official" | "custom">("auto");
+  const [customMirror, setCustomMirror] = useState("");
+  const [savingMirror, setSavingMirror] = useState(false);
 
-  const currentVersion = info?.currentVersion || overview?.version || "0.2.1";
+  const currentVersion = info?.currentVersion || overview?.version || "0.2.2";
+  const view = live || info;
+  const savedMirror = settings.updateMirror || "auto";
+
+  useEffect(() => {
+    if (savedMirror === "auto" || savedMirror === "official") {
+      setMirrorSel(savedMirror);
+      setCustomMirror("");
+    } else {
+      setMirrorSel("custom");
+      setCustomMirror(savedMirror);
+    }
+  }, [savedMirror]);
 
   const runCheck = async (force = false) => {
     setChecking(true);
@@ -256,24 +271,50 @@ function UpdateCard() {
     }
   };
 
+  const saveMirrorPref = async () => {
+    const value = mirrorSel === "custom" ? customMirror.trim() : mirrorSel;
+    if (mirrorSel === "custom" && !value) {
+      toast("error", "请填写镜像前缀地址，例如 https://gh-proxy.com/（必须是 HTTPS）");
+      return;
+    }
+    setSavingMirror(true);
+    try {
+      const saved = await saveSettings({ updateMirror: value }, { toast: "下载源偏好已保存" });
+      if (!saved) {
+        // 保存失败（例如非 HTTPS 地址）时给出明确提示
+        setError("下载源偏好保存失败：自定义镜像必须是 HTTPS 地址");
+      }
+    } finally {
+      setSavingMirror(false);
+    }
+  };
+
   const applyUpdate = async () => {
     if (!info || applying || restarting) return;
     const targetVersion = info.latestVersion;
     const ok = window.confirm(
       `确认更新到 v${targetVersion}？\n\n` +
-      `PlumeDrive 将下载并校验官方更新包，随后自动退出、替换程序文件并重新启动。\n` +
+      `PlumeDrive 会自动测速选择可用下载源（官方或镜像）下载更新包并强校验 SHA-256（校验失败会自动换源），随后自动退出、替换程序文件并重新启动。\n` +
       `你的网盘账号、设置与已下载文件均保存在数据目录中，不会被改动。`,
     );
     if (!ok) return;
     setApplying(true);
     setError("");
-    setStage("正在下载并校验更新包…");
+    setLive(info);
+    const poll = window.setInterval(async () => {
+      try {
+        const res = await api.updateStatus();
+        setLive(res.updateInfo);
+      } catch {
+        /* 重启期间接口暂时不可用，继续等待 */
+      }
+    }, 900);
     try {
       const res = await api.updateApply();
-      setStage(res.message || "更新包已就绪，正在重启 PlumeDrive 完成更新…");
+      window.clearInterval(poll);
       setRestarting(true);
-      toast("success", `v${res.version} 更新包已校验通过，正在重启完成更新…`);
-      const deadline = Date.now() + 120000;
+      toast("success", `v${res.version} 更新包已校验通过${res.mirrorUsed ? `（下载源：${res.mirrorUsed}）` : ""}，正在重启完成更新…`);
+      const deadline = Date.now() + 180000;
       const target = res.version;
       while (Date.now() < deadline) {
         await new Promise((r) => window.setTimeout(r, 1500));
@@ -289,16 +330,27 @@ function UpdateCard() {
       }
       setRestarting(false);
       setApplying(false);
-      setStage("");
+      setLive(null);
       setError("等待 PlumeDrive 重启超时：若新窗口已打开请直接使用；否则请手动重新启动，或查看数据目录下的 update.log。");
     } catch (e) {
+      window.clearInterval(poll);
       setApplying(false);
-      setStage("");
+      setLive(null);
       setError(errorMessage(e));
+      try {
+        const s = await api.updateStatus();
+        setInfo(s.updateInfo);
+      } catch { /* ignore */ }
     }
   };
 
   const busy = checking || applying || restarting;
+  const stageText = applying || restarting ? (view?.stage || "") : "";
+  const pct = typeof view?.progress === "number" ? Math.max(0, Math.min(100, view.progress)) : null;
+  const mb = (b?: number) => (Number(b || 0) / (1024 * 1024)).toFixed(1);
+  const spd = view?.speedBps ? `${(view.speedBps / (1024 * 1024)).toFixed(1)} MB/s` : "";
+  const lastResult = view?.lastResult || info?.lastResult;
+  const digestUntrusted = Boolean(info?.updateAvailable && info.hasPackageAsset && info.assetDigestTrusted === false);
 
   return (
     <GlassCard className="settings-card p-5">
@@ -310,7 +362,7 @@ function UpdateCard() {
           {checking ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} {checking ? "检查中…" : "检查更新"}
         </button>
       </div>
-      <p className="settings-desc">从 GitHub 官方 Release 检查新版本；Windows 便携版支持校验 SHA-256 后一键更新并自动重启</p>
+      <p className="settings-desc">从 GitHub 官方 Release 检查新版本（官方接口/网页与镜像并发）；Windows 便携版自动测速选镜像下载、强校验 SHA-256 后一键更新并自动重启</p>
 
       <div className="kv-grid mt-3 text-xs">
         <span className="text-3">当前版本</span>
@@ -330,11 +382,24 @@ function UpdateCard() {
             <span className="mono truncate" title={info.assetName}>{info.assetName}</span>
           </>
         ) : null}
+        {info?.sourceLabel ? (
+          <>
+            <span className="text-3">版本来源</span>
+            <span className="text-3">{info.sourceLabel}</span>
+          </>
+        ) : null}
       </div>
 
       {info?.updateAvailable && info.releaseNotes ? (
         <div className="glass-soft mt-3 p-3 text-xs" style={{ borderRadius: 12, maxHeight: 130, overflow: "auto", whiteSpace: "pre-wrap" }}>
           {info.releaseNotes}
+        </div>
+      ) : null}
+
+      {digestUntrusted ? (
+        <div className="glass-soft mt-3 p-3 text-xs flex items-start gap-2" style={{ borderRadius: 12 }}>
+          <AlertTriangle size={14} className="shrink-0" style={{ marginTop: 2 }} />
+          <div>该版本的更新包暂时无法获得可信的 SHA-256 摘要（官方源与镜像交叉核对不足），为避免安装被篡改的包，一键更新已禁用；请稍后重新检查或前往 Releases 手动下载。</div>
         </div>
       ) : null}
 
@@ -345,10 +410,26 @@ function UpdateCard() {
         </div>
       ) : null}
 
-      {stage ? (
-        <div className="mt-3 text-xs flex items-center gap-2 text-2">
-          <Loader2 size={14} className="animate-spin" />
-          <span>{stage}</span>
+      {stageText ? (
+        <div className="mt-3">
+          <div className="text-xs flex items-center gap-2 text-2">
+            <Loader2 size={14} className="animate-spin" />
+            <span>{stageText}</span>
+          </div>
+          <div className="glass-soft mt-2" style={{ borderRadius: 999, height: 8, overflow: "hidden" }}>
+            <div style={{ height: "100%", width: `${pct !== null ? pct : 8}%`, background: "#38bdf8", transition: "width .25s" }} />
+          </div>
+          <div className="text-xs text-3 mt-1">
+            {pct !== null ? `${pct}% · ` : ""}{mb(view?.downloadedBytes)}{view?.totalBytes ? `/${mb(view.totalBytes)}` : ""} MB{spd ? ` · ${spd}` : ""}{view?.mirrorUsed ? ` · 当前源：${view.mirrorUsed}` : ""}
+          </div>
+        </div>
+      ) : null}
+
+      {lastResult && lastResult.state !== "installing" ? (
+        <div className="mt-3 text-xs" style={{ color: lastResult.state === "failed" ? "#f87171" : "var(--text-3, #94a3b8)" }}>
+          {lastResult.state === "failed"
+            ? `上次后台更新未完成：${lastResult.message || "未知原因"}（已尽量回滚恢复原程序；详情见数据目录 update.log）`
+            : `上次更新已完成文件替换${lastResult.version ? `（v${lastResult.version}）` : ""}`}
         </div>
       ) : null}
 
@@ -367,15 +448,33 @@ function UpdateCard() {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 mt-4">
-        {info?.updateAvailable && info.canAutoUpdate && info.hasPackageAsset ? (
+        {info?.updateAvailable && info.canAutoUpdate && info.hasPackageAsset && !digestUntrusted ? (
           <button className="btn btn-primary" onClick={() => void applyUpdate()} disabled={busy}>
             {applying || restarting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-            {restarting ? "正在重启并完成更新…" : applying ? "正在下载并校验…" : `一键更新到 v${info.latestVersion}`}
+            {restarting ? "正在重启并完成更新…" : applying ? "正在自动选源下载并校验…" : `一键更新到 v${info.latestVersion}`}
           </button>
         ) : null}
         <button className="btn btn-ghost btn-sm" onClick={openReleases}>
           <ExternalLink size={14} /> 查看 Releases / 更新日志
         </button>
+      </div>
+
+      <div className="glass-soft mt-4 p-3" style={{ borderRadius: 12 }}>
+        <div className="text-xs text-2" style={{ marginBottom: 6 }}>下载源偏好（仅影响一键更新的下载与元数据查询）</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="select" value={mirrorSel} onChange={(e) => setMirrorSel(e.target.value as "auto" | "official" | "custom")} disabled={busy || savingMirror} style={{ minWidth: 180 }}>
+            <option value="auto">自动选择镜像（推荐）</option>
+            <option value="official">仅 GitHub 官方直连</option>
+            <option value="custom">自定义镜像优先</option>
+          </select>
+          {mirrorSel === "custom" ? (
+            <input className="input grow" value={customMirror} onChange={(e) => setCustomMirror(e.target.value)} placeholder="https://gh-proxy.com/（仅 HTTPS，失效自动回退）" disabled={busy || savingMirror} />
+          ) : null}
+          <button className="btn btn-ghost btn-sm" onClick={() => void saveMirrorPref()} disabled={busy || savingMirror || mirrorSel === savedMirror && (mirrorSel !== "custom" || customMirror === savedMirror)}>
+            {savingMirror ? <Loader2 size={14} className="animate-spin" /> : null} 保存下载源
+          </button>
+        </div>
+        <div className="text-xs text-3 mt-2">内置镜像 gh-proxy.com / ghproxy.net 为第三方传输通道，可能随时失效；无论走哪个源，安装包都必须通过可信 SHA-256 校验（官方一致，或 ≥2 个不同镜像主机交叉一致），否则拒绝安装。</div>
       </div>
 
       <div className="flex items-start gap-2 text-xs text-3 mt-3">
