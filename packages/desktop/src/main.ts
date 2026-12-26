@@ -27,11 +27,27 @@ import type { MenuItemConstructorOptions } from "electron";
 import { captureCookiesOnly, isHttpUrl, runBrowserLogin } from "./loginWindow";
 
 const APP_TITLE = "PlumeDrive 云羽";
+// 可选：便携版支持 --plume-user-data-dir=<目录> 指定独立数据目录（须在单实例锁与 ready 之前设置）
+try {
+  const userDataArg = process.argv.find((a) => typeof a === "string" && a.startsWith("--plume-user-data-dir="));
+  if (userDataArg) {
+    const dir = userDataArg.slice("--plume-user-data-dir=".length).trim();
+    if (dir) {
+      const resolved = path.resolve(dir);
+      fs.mkdirSync(resolved, { recursive: true });
+      app.setPath("userData", resolved);
+    }
+  }
+} catch (e: any) {
+  console.warn(`[PlumeDrive] 解析 --plume-user-data-dir 失败：${e?.message || e}`);
+}
 // 设置 Windows 应用用户模型 ID：让任务栏/Alt+Tab 正确归属并使用我们的图标，而非 Electron 默认图标
 try { app.setAppUserModelId("org.plumedrive.app"); } catch {}
 /** 32×32 圆角羽毛渐变占位托盘图标（PNG，内联生成，避免依赖外部资源文件） */
 const TRAY_ICON_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACTUlEQVR4nO1XW1ITQRSdLxbAKtgLCwBBBQIICkRQEAwqD1lBFsA2eAsEBRHJgAjBFSRDZ/LuJH9HbttNDXmMk2Raqyy7aipVk2TO494+fccw/q8GF+PoYBydjCPAOILyCsh7HbpA2xlH1+1nmHFEGEeccaDiisvvwvK37X6Bk7JVBfpoq4jH20X073AM7HIM7hUwtF/Ak0geowc5Jxn6T2crwG3SXpMe2rtRwsOtkgDv2yli4ANHYLeAob0ChiN5jBzk8fRjDs8+ZTF+mFVETPmMtmbAQ6TkwXoZPQS+WRLqCbxfgP9SP7yfxwipF+A5jB1mMXGUQfBzBpPHaeVGqCESknW8W4CX0SvB3awn9WOk/igrwJ8fZzD1JY0XJylFIugVnGpudq+VQeobtZ7UE/ikAE/j5dcUZk5tVQ73npDdTs2DVq2fkuDTpym8itqqJ1Zdd4fcPr5ZP03qozZmTRuvz5KqFF1uBMJKvV/Wz0ZtzJ0lETpPKhfC9cAp4SJ+Wz9nJoX6+XOGNxcMMqyqE1M2X1yH9SEC/8bw9uJGlaG6GWWea7F+XoK/+36jyhCoRYD2vjbrCXzh8o5AdSYoArqsJ/DFK8uVgCiBLusXLy0sxSzXEogm1GX90pWF5VjCtQnFNtRl/XLMwvvrRP1taDiCSIf1Erx+EBmOKNZh/cp1wlMU3x1GGqz//WHkaEbTT+tXfiS8HccOEmIg8dl6bwOJUTGS+WB94yOZUWMobTJwmhtKK4jcG8s9Zn3rY3kFib/3YlKDzJ9/Nfun109rG/e6uicjqgAAAABJRU5ErkJggg==";
+
+type DesktopUpdateMode = "portable" | "installed" | "source" | "dev" | "unsupported";
 
 interface CoreStartOptions {
   host: string;
@@ -40,6 +56,16 @@ interface CoreStartOptions {
   webDistDir?: string;
   isElectron: boolean;
   safeStorage?: { encryptString(s: string): string; decryptString(s: string): string } | null;
+  appVersion?: string;
+  update?: {
+    mode?: DesktopUpdateMode;
+    installRoot?: string;
+    resourcesDir?: string;
+    exePath?: string;
+    pidToStop?: number;
+    relaunchArgs?: string[];
+  };
+  onRequestRestart?: () => void | Promise<void>;
 }
 
 interface CoreHandle {
@@ -55,8 +81,22 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let coreHandle: CoreHandle | null = null;
 let isQuitting = false;
+let updateQuitInProgress = false;
 let coreClosing: Promise<void> | null = null;
 const sessionToken = crypto.randomUUID();
+
+/** 判断当前桌面端运行形态：只有 Windows 便携版布局才允许一键自更新 */
+function detectDesktopUpdateMode(exePath: string, resourcesDir: string): DesktopUpdateMode {
+  if (process.platform !== "win32") return "unsupported";
+  const portable = app.isPackaged
+    && path.basename(exePath).toLowerCase() === "plumedrive.exe"
+    && fs.existsSync(path.join(resourcesDir, "app", "package.json"))
+    && fs.existsSync(path.join(resourcesDir, "core-dist", "index.js"))
+    && fs.existsSync(path.join(resourcesDir, "web-dist", "index.html"));
+  if (portable) return "portable";
+  if (app.isPackaged) return "installed";
+  return "dev";
+}
 
 // ───────────────────────────── 路径工具 ─────────────────────────────
 
@@ -153,6 +193,7 @@ async function startCoreAsChildProcess(): Promise<CoreHandle> {
     HOST: host,
     PLUME_DATA_DIR: dataDir,
     PLUME_WEB_DIST_DIR: resolveWebDistDir() || "",
+    PLUME_APP_VERSION: app.getVersion(),
   };
 
   let command: string;
@@ -170,7 +211,7 @@ async function startCoreAsChildProcess(): Promise<CoreHandle> {
   } else if (entry) {
     // 打包态（或无 tsx 源码时）：用 Electron 自带的 Node 运行编译后的 core ESM 入口并启动服务
     const evalCode =
-      `import(${JSON.stringify(pathToFileURL(entry).href)}).then(m => { const fn = m.startPlumeServer || m.main; if (typeof fn !== "function") throw new Error("core 入口未导出 startPlumeServer"); return fn({ host: process.env.HOST, port: Number(process.env.PORT), dataDir: process.env.PLUME_DATA_DIR, webDistDir: process.env.PLUME_WEB_DIST_DIR || undefined, isElectron: true }); }).then(() => console.log("[PlumeDrive] core child ready")).catch(e => { console.error(e); process.exit(1); });`;
+      `import(${JSON.stringify(pathToFileURL(entry).href)}).then(m => { const fn = m.startPlumeServer || m.main; if (typeof fn !== "function") throw new Error("core 入口未导出 startPlumeServer"); return fn({ host: process.env.HOST, port: Number(process.env.PORT), dataDir: process.env.PLUME_DATA_DIR, webDistDir: process.env.PLUME_WEB_DIST_DIR || undefined, isElectron: true, appVersion: process.env.PLUME_APP_VERSION || undefined }); }).then(() => console.log("[PlumeDrive] core child ready")).catch(e => { console.error(e); process.exit(1); });`;
     command = process.execPath;
     args = ["--input-type=module", "-e", evalCode];
     cwd = path.dirname(entry);
@@ -270,6 +311,12 @@ async function startCore(): Promise<CoreHandle> {
       } catch {
         safe = null;
       }
+      const exePath = app.getPath("exe");
+      const resourcesDir = process.resourcesPath;
+      const updateMode = detectDesktopUpdateMode(exePath, resourcesDir);
+      const relaunchArgs = app.isPackaged
+        ? process.argv.slice(1).filter((a): a is string => typeof a === "string" && a.length > 0)
+        : [];
       const opts: CoreStartOptions = {
         host: "127.0.0.1",
         port: 0, // 0 = 由系统分配空闲端口
@@ -277,6 +324,16 @@ async function startCore(): Promise<CoreHandle> {
         ...(webDistDir ? { webDistDir } : {}),
         isElectron: true,
         ...(safe ? { safeStorage: safe } : {}),
+        appVersion: app.getVersion(),
+        update: {
+          mode: updateMode,
+          installRoot: path.dirname(exePath),
+          resourcesDir,
+          exePath,
+          pidToStop: process.pid,
+          relaunchArgs,
+        },
+        onRequestRestart: () => quitForUpdate(),
       };
       const handle = await startFn(opts);
       if (handle && typeof handle.url === "string" && typeof handle.close === "function") {
@@ -499,6 +556,36 @@ async function quitApplication(): Promise<void> {
     tray = null;
     app.quit();
   }
+}
+
+/**
+ * 在线更新就绪后的优雅退出：先关闭后端核心（释放端口与 SSE），销毁托盘/窗口，
+ * 再用 app.quit() 走正常退出流程（让 Chromium 把 Local State 里的 safeStorage 密钥落盘），
+ * 由 WMI 拉起的更新脚本等旧进程完全退出后替换文件并重启。
+ */
+async function quitForUpdate(): Promise<void> {
+  if (updateQuitInProgress) return;
+  updateQuitInProgress = true;
+  isQuitting = true;
+  try {
+    await closeCore();
+  } catch (e: any) {
+    console.warn(`[PlumeDrive] 更新前关闭后端核心时出错：${e?.message || e}`);
+  }
+  try {
+    tray?.destroy();
+  } catch {
+    /* ignore */
+  }
+  tray = null;
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.destroy();
+    }
+  } catch {
+    /* ignore */
+  }
+  app.quit();
 }
 
 // ───────────────────────────── IPC 桥 ─────────────────────────────

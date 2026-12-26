@@ -832,7 +832,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       backendOnline,
       bootstrapped,
-      version: effectiveOverview?.version || "0.1.0",
+      version: effectiveOverview?.version || "0.2.0",
       overview: effectiveOverview,
       providers,
       accounts,

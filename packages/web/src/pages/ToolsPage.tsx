@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  FolderOpen, Globe, HardDrive, Info, Network, Palette, ShieldCheck, Sparkles,
+  AlertTriangle, CheckCircle2, Download, ExternalLink, FolderOpen, Globe, HardDrive, Info, Loader2, Network, Palette, RefreshCw, ShieldCheck, Sparkles,
 } from "lucide-react";
 import type { AppSettings } from "../../../core/src/types";
-import { api, errorMessage } from "../api";
+import { api, errorMessage, type UpdateInfo } from "../api";
 import { useApp } from "../store";
 import { copyText, getDesktop } from "../utils";
 import { BrandLogo } from "../components/BrandLogo";
@@ -72,6 +72,8 @@ export function ToolsPage() {
       </div>
 
       <div className="settings-grid">
+        <UpdateCard />
+
         <GlassCard className="settings-card p-5">
           <div className="flex items-center gap-2 settings-title"><HardDrive size={17} /> 下载引擎设置</div>
           <p className="settings-desc">调整下载保存位置、分片并发与代理网络</p>
@@ -173,7 +175,7 @@ export function ToolsPage() {
             <BrandLogo size={44} glow />
             <div>
               <div className="fw-700 text-base">PlumeDrive 云羽网盘</div>
-              <div className="text-xs text-3">版本 {overview?.version || "0.1.0"} · AGPL-3.0-or-later 开源</div>
+              <div className="text-xs text-3">版本 {overview?.version || "0.2.0"} · AGPL-3.0-or-later 开源</div>
             </div>
           </div>
           <div className="kv-grid mt-4 text-xs">
@@ -201,4 +203,185 @@ export function ToolsPage() {
 // 辅助：轻量刷新 settings
 async function refreshSettingsSafe() {
   return true;
+}
+
+function updateModeText(mode: UpdateInfo["mode"]): string {
+  switch (mode) {
+    case "portable": return "Windows 便携版 · 支持一键更新";
+    case "installed": return "安装版";
+    case "source": return "源码 / Web 服务模式";
+    case "dev": return "开发模式";
+    default: return "当前环境不支持一键更新";
+  }
+}
+
+/** 版本与在线更新卡片：检查 GitHub 官方 Release，并在 Windows 便携版中一键下载、校验、重启完成更新 */
+function UpdateCard() {
+  const { overview, toast } = useApp();
+  const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [stage, setStage] = useState("");
+  const [error, setError] = useState("");
+
+  const currentVersion = info?.currentVersion || overview?.version || "0.2.0";
+
+  const runCheck = async (force = false) => {
+    setChecking(true);
+    setError("");
+    try {
+      const res = await api.updateCheck(force);
+      setInfo(res.updateInfo);
+      if (res.updateInfo.error) setError(res.updateInfo.error);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    void runCheck(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openReleases = () => {
+    const url = info?.releaseUrl || "https://github.com/mengyuruxing/PlumeDrive/releases/latest";
+    const desktop = getDesktop();
+    if (desktop?.openExternal) {
+      void desktop.openExternal(url).catch(() => window.open(url, "_blank", "noopener,noreferrer"));
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const applyUpdate = async () => {
+    if (!info || applying || restarting) return;
+    const targetVersion = info.latestVersion;
+    const ok = window.confirm(
+      `确认更新到 v${targetVersion}？\n\n` +
+      `PlumeDrive 将下载并校验官方更新包，随后自动退出、替换程序文件并重新启动。\n` +
+      `你的网盘账号、设置与已下载文件均保存在数据目录中，不会被改动。`,
+    );
+    if (!ok) return;
+    setApplying(true);
+    setError("");
+    setStage("正在下载并校验更新包…");
+    try {
+      const res = await api.updateApply();
+      setStage(res.message || "更新包已就绪，正在重启 PlumeDrive 完成更新…");
+      setRestarting(true);
+      toast("success", `v${res.version} 更新包已校验通过，正在重启完成更新…`);
+      const deadline = Date.now() + 120000;
+      const target = res.version;
+      while (Date.now() < deadline) {
+        await new Promise((r) => window.setTimeout(r, 1500));
+        try {
+          const h = await api.health();
+          if (h.version === target) {
+            window.location.reload();
+            return;
+          }
+        } catch {
+          /* 重启期间后端暂时不可用，继续等待新窗口 / 新版本 */
+        }
+      }
+      setRestarting(false);
+      setApplying(false);
+      setStage("");
+      setError("等待 PlumeDrive 重启超时：若新窗口已打开请直接使用；否则请手动重新启动，或查看数据目录下的 update.log。");
+    } catch (e) {
+      setApplying(false);
+      setStage("");
+      setError(errorMessage(e));
+    }
+  };
+
+  const busy = checking || applying || restarting;
+
+  return (
+    <GlassCard className="settings-card p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 settings-title">
+          <RefreshCw size={17} className={checking ? "animate-spin" : ""} /> 版本与在线更新
+        </div>
+        <button className="btn btn-ghost btn-sm" onClick={() => void runCheck(true)} disabled={busy}>
+          {checking ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} {checking ? "检查中…" : "检查更新"}
+        </button>
+      </div>
+      <p className="settings-desc">从 GitHub 官方 Release 检查新版本；Windows 便携版支持校验 SHA-256 后一键更新并自动重启</p>
+
+      <div className="kv-grid mt-3 text-xs">
+        <span className="text-3">当前版本</span>
+        <span className="mono">v{currentVersion}{info ? ` · ${updateModeText(info.mode)}` : ""}</span>
+        <span className="text-3">最新版本</span>
+        <span className="mono">
+          {info?.latestVersion ? `v${info.latestVersion}` : checking ? "检查中…" : "—"}
+          {info?.updateAvailable ? (
+            <span style={{ marginLeft: 8, color: "#38bdf8" }}>发现新版本</span>
+          ) : info?.latestVersion && !info.error ? (
+            <span className="text-3" style={{ marginLeft: 8 }}>已是最新</span>
+          ) : null}
+        </span>
+        {info?.updateAvailable && info.assetName ? (
+          <>
+            <span className="text-3">更新包</span>
+            <span className="mono truncate" title={info.assetName}>{info.assetName}</span>
+          </>
+        ) : null}
+      </div>
+
+      {info?.updateAvailable && info.releaseNotes ? (
+        <div className="glass-soft mt-3 p-3 text-xs" style={{ borderRadius: 12, maxHeight: 130, overflow: "auto", whiteSpace: "pre-wrap" }}>
+          {info.releaseNotes}
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="mt-3 text-xs flex items-start gap-2" style={{ color: "#f87171" }}>
+          <AlertTriangle size={14} className="shrink-0" style={{ marginTop: 2 }} />
+          <div>{error}</div>
+        </div>
+      ) : null}
+
+      {stage ? (
+        <div className="mt-3 text-xs flex items-center gap-2 text-2">
+          <Loader2 size={14} className="animate-spin" />
+          <span>{stage}</span>
+        </div>
+      ) : null}
+
+      {info && !info.canAutoUpdate && info.updateAvailable ? (
+        <div className="glass-soft mt-3 p-3 text-xs flex items-start gap-2" style={{ borderRadius: 12 }}>
+          <AlertTriangle size={14} className="shrink-0" style={{ marginTop: 2 }} />
+          <div>{info.autoUpdateReason || "当前运行方式不支持一键更新，请手动下载新版。"}</div>
+        </div>
+      ) : null}
+
+      {info && info.canAutoUpdate && info.updateAvailable && !info.hasPackageAsset ? (
+        <div className="glass-soft mt-3 p-3 text-xs flex items-start gap-2" style={{ borderRadius: 12 }}>
+          <AlertTriangle size={14} className="shrink-0" style={{ marginTop: 2 }} />
+          <div>该版本暂未上传 Windows 便携更新包，请先前往 Releases 手动下载。</div>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2 mt-4">
+        {info?.updateAvailable && info.canAutoUpdate && info.hasPackageAsset ? (
+          <button className="btn btn-primary" onClick={() => void applyUpdate()} disabled={busy}>
+            {applying || restarting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            {restarting ? "正在重启并完成更新…" : applying ? "正在下载并校验…" : `一键更新到 v${info.latestVersion}`}
+          </button>
+        ) : null}
+        <button className="btn btn-ghost btn-sm" onClick={openReleases}>
+          <ExternalLink size={14} /> 查看 Releases / 更新日志
+        </button>
+      </div>
+
+      <div className="flex items-start gap-2 text-xs text-3 mt-3">
+        <CheckCircle2 size={14} className="shrink-0" style={{ marginTop: 2 }} />
+        <div>一键更新仅替换程序文件（resources 与 PlumeDrive.exe），更新前自动备份到数据目录的 update-backup-* 子文件夹，不会改动 vault.json、.vault-key、设置或下载目录。</div>
+      </div>
+    </GlassCard>
+  );
 }

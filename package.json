@@ -1,6 +1,6 @@
 {
   "name": "plumedrive",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "PlumeDrive 云羽网盘 — 开源多网盘聚合、链接解析高速下载与 AI MCP 工作台",
   "license": "AGPL-3.0-or-later",

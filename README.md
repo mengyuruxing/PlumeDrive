@@ -7,6 +7,7 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 - **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、123、115、139 和彩云、蓝奏云、蓝奏优享版、光鸭等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘。
 - **「不用手动 F12」的登录体验**（Electron 桌面版）：点击「网页登录」弹出网盘**官方登录页**，你在里面扫码或账号登录后，程序自动捕获 Cookie 并通过后端校验加密保存；同时支持**界面内二维码扫码登录**、OAuth 跳转登录与手动 Cookie/Token 粘贴，以及桥接本地 [OpenList](https://github.com/OpenListTeam/OpenList)（把 OpenList 已挂载的 40+ 存储直接接入进来）。
 - **苹果式毛玻璃动态设计**：多层半透明磨砂材质、环境流光、内高光折射边框、细腻颗粒噪点、Apple 风格 Spring 弹簧物理动效与 GSAP 波浪入场，支持深浅双主题与多组极光配色。
+- **在线检查更新与一键更新**：「扩展与设置」页内置版本与在线更新卡片，从 GitHub 官方 Release 检查新版本；Windows 便携版校验 SHA-256 后自动备份并一键替换程序文件、重启完成更新（账号、设置与下载文件保持不变），源码 / Web 模式只给出 `git pull` 指引，绝不覆盖源码目录。
 
 ## 宣传片
 
@@ -43,7 +44,10 @@ AI 可调用工具（自动带 `plumedrive_` 前缀）：
 
 1. 完整解压到任意目录，双击 **`PlumeDrive\PlumeDrive.exe`** 即可运行（无需安装 Node.js 或任何运行时）；
 2. 首次打开如提示 Windows SmartScreen「Windows 已保护你的电脑」，点击「更多信息」→「仍要运行」（纯本地离线打包、未购买商业代码签名证书的正常提示）；
-3. 登录过的网盘账号默认加密保存在系统 `%APPDATA%\PlumeDrive 云羽` 目录中，左下角「默认下载位置 → 修改」可指定保存文件的目录。
+3. 登录过的网盘账号默认加密保存在系统 `%APPDATA%\PlumeDrive 云羽` 目录中，左下角「默认下载位置 → 修改」可指定保存文件的目录；
+4. **在线更新**：在「扩展与设置」→「版本与在线更新」点击「检查更新」，发现新版本后点击「一键更新到 vX.Y.Z」并确认即可。程序会自动下载官方便携包、强制校验 GitHub Release 提供的 SHA-256 摘要、备份旧版本到数据目录的 `update-backup-*` 子文件夹，然后退出、替换 `PlumeDrive.exe` 与 `resources` 并自动重启。账号库（`vault.json` / `.vault-key`）、设置与下载目录全程不会被改动；
+5. 若使用源码 / `pnpm start` 运行，检查更新只会提示最新版本并引导 `git pull` 或前往 Releases 下载，不会用便携包覆盖源码；
+6. 便携版支持可选启动参数 `--plume-user-data-dir=<目录>` 指定独立数据目录（便于多开隔离或测试）。
 
 ## 快速开始（源码开发）
 
@@ -70,9 +74,12 @@ pnpm desktop
 
 ```bash
 pnpm dist
-# 产物（约 15 秒生成）：
+# 产物：
 #   release/PlumeDrive/PlumeDrive.exe                        — 解压即运行的便携目录
-#   release/PlumeDrive-0.1.0-Windows-x64-Portable.zip        — 可直接分发给他人的压缩包
+#   release/PlumeDrive-0.2.0-Windows-x64-Portable.zip        — 可直接分发给他人的压缩包
+
+# 隔离输出目录构建（不会关闭或覆盖 release\ 下正在运行的 PlumeDrive）：
+node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```
 
 > 若所在网络访问 GitHub 下载 Electron 二进制或访问网盘接口遇到证书校验问题（企业代理/杀毒软件根证书），请设置系统环境变量 `NODE_USE_SYSTEM_CA=1` 后重试。
@@ -82,7 +89,7 @@ pnpm dist
 ```bash
 pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
 pnpm typecheck          # 全仓 TypeScript 类型检查
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝等（9 项）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界等（19 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
 pnpm test:downloads     # 18 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```

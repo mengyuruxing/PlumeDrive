@@ -54,6 +54,35 @@ export interface ApplyOpenCodeResult {
   message: string;
 }
 
+export type UpdateMode = "portable" | "installed" | "source" | "dev" | "unsupported";
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  checkedAt: number | null;
+  checking: boolean;
+  assetName: string;
+  assetSize: number;
+  hasPackageAsset: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string;
+  error: string;
+  stage: string;
+  mode: UpdateMode;
+  canAutoUpdate: boolean;
+  autoUpdateReason: string;
+  applying: boolean;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  restarting: boolean;
+  version: string;
+  message: string;
+}
+
 /** 后端返回的统一错误体 */
 export class ApiError extends Error {
   code: string;
@@ -220,6 +249,12 @@ export const api = {
   mcpConfig: () => request<McpConfigInfo>("GET", "/api/mcp/config"),
   applyOpenCode: (scope: "global" | "project" = "global") =>
     request<ApplyOpenCodeResult>("POST", "/api/mcp/apply-opencode", { scope }, { timeoutMs: 30000 }),
+
+  // ── 版本与在线更新 ──────────────────────────────────────────
+  updateCheck: (force = false) =>
+    request<{ ok: boolean; updateInfo: UpdateInfo }>("GET", `/api/update/check${force ? "?force=1" : ""}`, undefined, { timeoutMs: 45000 }),
+  updateApply: () =>
+    request<UpdateApplyResult>("POST", "/api/update/apply", { confirmed: true }, { timeoutMs: 20 * 60 * 1000 }),
 
   // ── 加密备份 ────────────────────────────────────────────────
   backupExport: (passphrase: string) => request<{ data: string }>("POST", "/api/backup/export", { passphrase }, { timeoutMs: 45000 }),

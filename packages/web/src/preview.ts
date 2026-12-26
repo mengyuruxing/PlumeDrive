@@ -310,7 +310,7 @@ export function defaultSettings(): AppSettings {
 
 export function previewOverview(settings: AppSettings): SystemOverview {
   return {
-    version: "0.1.0",
+    version: "0.2.0",
     platform: "win32",
     arch: "x64",
     nodeVersion: "v24",
