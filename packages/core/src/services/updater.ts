@@ -28,7 +28,7 @@ export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases
 export const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
 export const CHECK_CACHE_MS = 10 * 60 * 1000;
 /** 与根 package.json 同步的默认版本号（独立 core / CLI 未传入 appVersion 时使用） */
-export const DEFAULT_VERSION = "0.2.0";
+export const DEFAULT_VERSION = "0.2.1";
 
 export type UpdateMode = "portable" | "installed" | "source" | "dev" | "unsupported";
 
