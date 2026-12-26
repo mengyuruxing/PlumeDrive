@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
+import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { startPlumeServer } from "../src/server.js";
 import {
@@ -702,6 +703,31 @@ describe("Updater 状态修复与后台结果（离线）", () => {
     expect(ctx.updater.snapshot().error).toContain("download-failed");
     // 临时目录已清理
     expect(fs.readdirSync(path.join(ctx.base, "tmp")).filter((n) => n.startsWith("plumedrive-update-"))).toHaveLength(0);
+  });
+
+  it("buildApplyScript 的 Write-UpdStatus 在真实 PowerShell 中写出 4 行 key=value（回归：逗号优先级把多行拼成一行）", () => {
+    const tmp = makeTemp("plume-status-ps-");
+    const statusFile = path.join(tmp, "update-status.txt");
+    const script = buildApplyScript({ installDir: tmp, stagingDir: tmp, oldPid: 1, dataDir: tmp, logFile: path.join(tmp, "update.log"), workRoot: tmp, statusFile, expectedVersion: "0.2.2" });
+    const m = script.match(/function Write-UpdStatus\([\s\S]*?\r?\n\}/);
+    expect(m).toBeTruthy();
+    const msg = "替换失败：拒绝访问（权限不足）";
+    const msgB64 = Buffer.from(msg, "utf8").toString("base64");
+    const harness = [
+      `$statusFile = '${statusFile.replace(/'/g, "''")}'`,
+      "$targetVersion = '0.2.2'",
+      m![0],
+      `Write-UpdStatus 'failed' ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${msgB64}')))`,
+    ].join("\n");
+    const harnessFile = path.join(tmp, "harness.ps1");
+    fs.writeFileSync(harnessFile, harness, "ascii");
+    execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", harnessFile], { windowsHide: true, timeout: 30000 });
+    const lines = fs.readFileSync(statusFile, "utf8").split(/\r?\n/).filter(Boolean);
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toBe("state=failed");
+    expect(lines[1]).toBe("version=0.2.2");
+    expect(lines[2]).toMatch(/^time=\d+$/);
+    expect(Buffer.from(lines[3].slice("messageB64=".length), "base64").toString("utf8")).toBe(msg);
   });
 
   it("apply 成功写 update-status.txt 路径参数与版本核对到脚本，且脚本含状态写入和残留子进程清理（纯 ASCII）", async () => {
