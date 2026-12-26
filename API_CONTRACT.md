@@ -71,6 +71,8 @@
 - `POST /api/mcp/toggle` body `{ enabled }` → 同上 status
 - `GET /api/mcp/config` → `{ url, token, openCode: {...}, claudeDesktop: {...}, cursor: {...} }`
 - `POST /api/mcp/apply-opencode` body `{ scope?: "global"|"project", apiBase?: string }` → `{ ok, path, message }`（自动合并写入 OpenCode 的 `opencode.json`，保留原有配置）
+- `GET /api/update/check?force=1` → `{ ok: true, updateInfo: UpdateInfo }`（从 GitHub 官方 `releases/latest` 检查新版本；10 分钟缓存，`force=1` 强制刷新；`UpdateInfo` 含 `currentVersion / latestVersion / updateAvailable / assetName / hasPackageAsset / releaseUrl / releaseNotes / mode / canAutoUpdate / autoUpdateReason / error / applying` 等）
+- `POST /api/update/apply` body `{ confirmed: true }` → `{ ok: true, restarting: true, version, message }`（仅 Windows 便携版可用；校验回环 Origin、确认标记、GitHub 资产 SHA-256 digest 后下载解压，WMI 拉起纯 ASCII PowerShell 更新脚本：备份到 `<dataDir>/update-backup-*` → 等旧进程优雅退出 → 替换 `PlumeDrive.exe` 与 `resources/{app,core-dist,web-dist}` → 重启并清理临时目录；绝不触碰 `vault.json` / `.vault-key`；源码 / Web / 开发模式返回 `UPDATE_NOT_SUPPORTED`）
 - `POST /api/backup/export` body `{ passphrase }` → `{ data: string }`
 - `POST /api/backup/import` body `{ data, passphrase }` → `{ imported: number }`
 - `GET /api/events` → SSE `text/event-stream`，每帧 `data: ${JSON.stringify(ServerEvent)}\n\n`；任务下载中每 600ms 推 `{ type: "tasks", tasks }`，并定期发送注释心跳 `: ping\n\n`。

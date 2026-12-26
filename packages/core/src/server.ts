@@ -40,8 +40,9 @@ import { DownloadManager } from "./downloader/manager.js";
 import { WebDavServer } from "./services/webdav.js";
 import { PlumeMcpServer } from "./mcp/server.js";
 import { listPlumeMcpTools, PLUME_MCP_INSTRUCTIONS } from "./mcp/tools.js";
+import { Updater, DEFAULT_VERSION, type UpdateMode } from "./services/updater.js";
 
-const VERSION = "0.1.0";
+const VERSION = DEFAULT_VERSION;
 
 export interface StartPlumeServerOptions {
   port?: number;
@@ -50,6 +51,19 @@ export interface StartPlumeServerOptions {
   webDistDir?: string;
   isElectron?: boolean;
   safeStorage?: { encryptString(s: string): string; decryptString(s: string): string } | null;
+  /** 桌面端 app.getVersion() 或环境变量 PLUME_APP_VERSION；不传时使用 DEFAULT_VERSION */
+  appVersion?: string;
+  /** 在线更新运行环境（桌面主进程传入；Web / 源码模式不传则只支持检查更新） */
+  update?: {
+    mode?: UpdateMode;
+    installRoot?: string;
+    resourcesDir?: string;
+    exePath?: string;
+    pidToStop?: number;
+    relaunchArgs?: string[];
+  };
+  /** 一键更新就绪后由桌面主进程优雅退出（关闭核心、销毁窗口并退出，外部更新脚本随后替换文件并重启） */
+  onRequestRestart?: () => void | Promise<void>;
 }
 
 interface ParseRecord {
@@ -164,9 +178,23 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
   const host = opts.host || "127.0.0.1";
   const dataDir = opts.dataDir || process.env.PLUME_DATA_DIR || path.join(os.homedir(), ".plumedrive");
   fs.mkdirSync(dataDir, { recursive: true });
+  const appVersion = String(opts.appVersion || process.env.PLUME_APP_VERSION || VERSION).replace(/^v/i, "");
+  const isElectronRuntime = Boolean(opts.isElectron || process.versions.electron);
 
   const vault = new Vault(dataDir, opts.safeStorage || null);
   const accounts = new AccountStore(vault);
+  const updater = new Updater({
+    currentVersion: appVersion,
+    dataDir,
+    isElectron: isElectronRuntime,
+    mode: opts.update?.mode,
+    installRoot: opts.update?.installRoot,
+    resourcesDir: opts.update?.resourcesDir,
+    exePath: opts.update?.exePath,
+    pidToStop: opts.update?.pidToStop,
+    relaunchArgs: opts.update?.relaunchArgs,
+    onRequestRestart: opts.onRequestRestart,
+  });
   const registry = await createAdapterRegistry();
   const webdav = new WebDavServer();
   let settings: AppSettings = mergeSettings(defaultSettings(), vault.getSetting("settings", {} as Partial<AppSettings>));
@@ -339,11 +367,11 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     getOverview(): SystemOverview {
       const allAccounts = accounts.list();
       return {
-        version: VERSION,
+        version: appVersion,
         platform: process.platform,
         arch: process.arch,
         nodeVersion: process.version,
-        isElectron: Boolean(opts.isElectron || process.versions.electron),
+        isElectron: isElectronRuntime,
         dataDir,
         downloadDir: settings.downloadDir,
         accountCount: allAccounts.length,
@@ -997,7 +1025,26 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     return c.json({ error: { code: (err as AdapterError)?.code || "INTERNAL_ERROR", message: msg } }, httpStatusForError(err) as any);
   });
 
-  app.get("/health", (c) => c.json({ ok: true, name: "PlumeDrive", version: VERSION }));
+  app.get("/health", (c) => c.json({ ok: true, name: "PlumeDrive", version: appVersion }));
+  app.get("/api/update/check", async (c) => {
+    const forceRaw = (c.req.query("force") || "").toLowerCase();
+    const force = forceRaw === "1" || forceRaw === "true";
+    const updateInfo = await updater.check({ force });
+    return c.json({ ok: true, updateInfo });
+  });
+  app.post("/api/update/apply", async (c) => {
+    // 一键更新属于高敏感本机操作：拒绝任何非回环 Origin 的跨站请求
+    const origin = (c.req.header("origin") || "").trim();
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+      return c.json({ error: { code: "FORBIDDEN_ORIGIN", message: "仅允许本机 PlumeDrive 页面发起在线更新" } }, 403);
+    }
+    const body = await c.req.json<any>().catch(() => ({}));
+    const result = await updater.apply({
+      confirmed: body?.confirmed === true,
+      onRestartScheduled: opts.onRequestRestart,
+    });
+    return c.json(result);
+  });
   app.get("/api/overview", (c) => c.json(facade.getOverview()));
   app.get("/api/providers", (c) => c.json(facade.listProviders()));
   app.get("/api/accounts", (c) => c.json(facade.listAccounts()));
