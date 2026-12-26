@@ -86,7 +86,7 @@ export const PLUME_MCP_INSTRUCTIONS = `你是用户的网盘助手。PlumeDrive 
 7. 凭证失效处理：若工具返回需要登录或凭证过期，调用 get_account_help(provider) 查看该平台登录方式，并提示用户在 PlumeDrive 窗口「账号中心」点击「网页登录」重新扫码即可。`;
 
 export function createMcpServer(getFacade: () => CoreFacade, onLog?: (entry: McpLogEntry) => void): McpServer {
-  const server = new McpServer({ name: "plumedrive", version: "0.2.1" }, { instructions: PLUME_MCP_INSTRUCTIONS });
+  const server = new McpServer({ name: "plumedrive", version: "0.2.2" }, { instructions: PLUME_MCP_INSTRUCTIONS });
 
   const wrap = (tool: string, summary: (args: any) => string, fn: (args: any) => Promise<any>) => {
     return async (args: any) => {

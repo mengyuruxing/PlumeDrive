@@ -265,6 +265,8 @@ export interface AppSettings {
   accent: "aurora" | "sky" | "violet" | "peach" | "emerald";
   glassIntensity: number; // 0.6 - 1.4
   autoParseClipboard: boolean;
+  /** 一键更新下载源偏好：'auto'（自动测速选镜像，默认） | 'official'（仅 GitHub 官方直连） | 自定义 HTTPS 镜像前缀 */
+  updateMirror?: string;
 }
 
 export interface McpToolInfo {

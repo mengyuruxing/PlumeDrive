@@ -76,7 +76,7 @@ pnpm desktop
 pnpm dist
 # 产物：
 #   release/PlumeDrive/PlumeDrive.exe                        — 解压即运行的便携目录
-#   release/PlumeDrive-0.2.1-Windows-x64-Portable.zip        — 可直接分发给他人的压缩包
+#   release/PlumeDrive-0.2.2-Windows-x64-Portable.zip        — 可直接分发给他人的压缩包
 
 # 隔离输出目录构建（不会关闭或覆盖 release\ 下正在运行的 PlumeDrive）：
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

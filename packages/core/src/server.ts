@@ -40,7 +40,7 @@ import { DownloadManager } from "./downloader/manager.js";
 import { WebDavServer } from "./services/webdav.js";
 import { PlumeMcpServer } from "./mcp/server.js";
 import { listPlumeMcpTools, PLUME_MCP_INSTRUCTIONS } from "./mcp/tools.js";
-import { Updater, DEFAULT_VERSION, type UpdateMode } from "./services/updater.js";
+import { Updater, DEFAULT_VERSION, normalizeMirrorPref, type UpdateMode } from "./services/updater.js";
 
 const VERSION = DEFAULT_VERSION;
 
@@ -91,6 +91,7 @@ function defaultSettings(): AppSettings {
     accent: "aurora",
     glassIntensity: 1,
     autoParseClipboard: false,
+    updateMirror: "auto",
   };
 }
 
@@ -183,6 +184,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
 
   const vault = new Vault(dataDir, opts.safeStorage || null);
   const accounts = new AccountStore(vault);
+  let settings: AppSettings = mergeSettings(defaultSettings(), vault.getSetting("settings", {} as Partial<AppSettings>));
   const updater = new Updater({
     currentVersion: appVersion,
     dataDir,
@@ -193,11 +195,11 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     exePath: opts.update?.exePath,
     pidToStop: opts.update?.pidToStop,
     relaunchArgs: opts.update?.relaunchArgs,
+    getMirrorPref: () => settings.updateMirror || "auto",
     onRequestRestart: opts.onRequestRestart,
   });
   const registry = await createAdapterRegistry();
   const webdav = new WebDavServer();
-  let settings: AppSettings = mergeSettings(defaultSettings(), vault.getSetting("settings", {} as Partial<AppSettings>));
   fs.mkdirSync(settings.downloadDir, { recursive: true });
 
   const mcpLogs: McpLogEntry[] = [];
@@ -801,9 +803,19 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
 
     getSettings: () => settings,
     async updateSettings(patch) {
+      // 下载源偏好：'auto' | 'official' | 自定义 HTTPS 镜像前缀（仅回环地址允许 HTTP）；非法值直接拒绝保存
+      let nextPatch = patch;
+      if (patch && patch.updateMirror !== undefined) {
+        try {
+          const norm = normalizeMirrorPref(String(patch.updateMirror));
+          nextPatch = { ...patch, updateMirror: norm.mode === "custom" ? norm.prefix : norm.mode };
+        } catch (e: any) {
+          throw new AdapterError("BAD_SETTING", e?.message || "无效的下载源设置");
+        }
+      }
       const prevMcp = JSON.stringify(settings.mcp);
       const prevDav = JSON.stringify(settings.webdav);
-      settings = mergeSettings(settings, patch);
+      settings = mergeSettings(settings, nextPatch);
       vault.setSetting("settings", settings);
       fs.mkdirSync(settings.downloadDir, { recursive: true });
 
@@ -1032,6 +1044,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     const updateInfo = await updater.check({ force });
     return c.json({ ok: true, updateInfo });
   });
+  app.get("/api/update/status", (c) => c.json({ ok: true, updateInfo: updater.snapshot() }));
   app.post("/api/update/apply", async (c) => {
     // 一键更新属于高敏感本机操作：拒绝任何非回环 Origin 的跨站请求
     const origin = (c.req.header("origin") || "").trim();
