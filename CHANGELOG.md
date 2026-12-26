@@ -28,7 +28,8 @@
 ### 验证记录（v0.2.2）
 
 - 本机 Windows 11 x64：`pnpm --config.verify-deps-before-run=false typecheck` 通过（core / desktop / web）；`pnpm --filter @plumedrive/core test` 31/31（新增 12 条离线单测：镜像偏好与 URL 白名单、`SHA256SUMS`/`expanded_assets` 解析、可信 SHA-256 判定、官方 API 403 → 官方网页、官方全挂 → 双镜像交叉核对/单镜像拒绝、坏包换源与缺摘要拒绝、持续低速换源、`checking` 复位/失败不缓存、`update-status.txt` 中文解码/超时、更新中 `check` 只回快照、脚本状态写入与残留子进程清理、真实 PowerShell 执行 `Write-UpdStatus` 回归、`/api/update/status` 与 `PUT /api/settings` 校验）；`node scripts/test-downloads-suite.cjs` 18/18。
-- 真实公网一键更新 E2E 与安装记录见下方补充。
+- 真实公网一键更新 E2E（隔离临时便携目录，用发布的 v0.2.2 发布包解压内容运行新更新器并把 appVersion 临时标为 0.2.1 模拟旧版 → 公网最新 v0.2.2）：**通过**——`/api/update/check?force=1` 命中 v0.2.2（GitHub 官方接口，`assetDigestTrusted=true`）；`PUT /api/settings` 非法非 HTTPS 镜像返回 400 `BAD_SETTING`；`POST /api/update/apply` 耗时 154.5 秒返回 HTTP 200，`mirrorUsed=gh-proxy.com`（源 1/4 `ghproxy.net` 失败/被换 → 源 2/4 `gh-proxy.com` 下载约 159MB 并 SHA-256 校验通过）；WMI 辅助脚本备份到 `update-backup-*`、替换 `resources/{app,core-dist,web-dist}` 与 `PlumeDrive.exe`、拉起真实 `PlumeDrive.exe --plume-user-data-dir=<临时目录>`；新 `/health` 与 `/api/overview` 均为 0.2.2，`update-status.txt` 为 4 行（`state=success` / `version=0.2.2` / `time=…` / `messageB64=…`），新实例读回调后的 `lastResult.state=success`；设置（`threadCount=5`）保留、账户列表不变、`.vault-key` 按设计由明文升级为 safeStorage 保护。
+- 本机正式安装（`release\PlumeDrive`）：旧 v0.2.1 进程停止并备份到 `release\PlumeDrive-v0.2.1-backup`，解压发布包安装 v0.2.2 并以默认真实数据目录启动：`/health` 与 `/api/overview` 为 0.2.2，6 个账号全部 `active`（夸克/123/迅雷/蓝奏/蓝奏优享/百度），设置 `threadCount=8`、`maxConcurrentTasks=2`、`downloadDir=E:\DOWNLOAD`、`updateMirror=auto` 不变；`vault.json`（12739 字节 `9cf7ab8b5bd7…`）、`.vault-key`（147 字节 `9fb13e81880e…`）、`Local State`（`82ce633f7b85…`）SHA-256 与安装前一致；再次检查更新显示已是最新（`updateAvailable=false`，`assetDigestTrusted=true`，来源 GitHub 官方接口）。
 - 未覆盖：Windows 10、其他机器/账户、安装版（非便携版）、macOS / Linux、ARM64、企业代理 / 自签证书环境、杀毒软件拦截文件替换、所有镜像同时失效的场景；内置镜像可用性仅验证 2026-12-26 当时状态。
 
 ## [0.2.1] - 2026-12-26
