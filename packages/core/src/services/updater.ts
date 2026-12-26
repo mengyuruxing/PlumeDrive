@@ -1258,7 +1258,13 @@ function Write-UpdStatus($state, $msg) {
   if (-not $statusFile) { return }
   try {
     $b64msg = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$msg))
-    $lines = @('state=' + $state, 'version=' + $targetVersion, 'time=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(), ('messageB64=' + $b64msg))
+    # NOTE: PowerShell comma operator binds tighter than '+', so each 'key=' + value MUST be parenthesized
+    $lines = @(
+      ('state=' + $state)
+      ('version=' + $targetVersion)
+      ('time=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+      ('messageB64=' + $b64msg)
+    )
     [IO.File]::WriteAllLines($statusFile, $lines, (New-Object System.Text.UTF8Encoding($false)))
   } catch {}
 }
