@@ -14,8 +14,10 @@
  *  - HEAD 返回 HTML 与 GET 返回 HTML 一样判定为网页而不是文件。
  */
 import type { DownloadLinkInfo, ProviderMeta, RemoteFile, ShareContext } from "../types.js";
-import { probeWithHttpContext, type HttpResponse } from "../http.js";
+import { isPrivateHostname, probeWithHttpContext, type HttpResponse } from "../http.js";
 import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./base.js";
+
+export { isPrivateHostname };
 
 const WEB_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -73,43 +75,6 @@ export function sanitizeName(name: string): string {
     .replace(/^\.+$/, "")
     .trim();
   return cleaned || "download.bin";
-}
-
-/** 判断主机名是否属于本机 / 内网 / 链路本地 / 组播等不应被任意直链访问的地址（IP 字面量与常见本地主机名） */
-export function isPrivateHostname(hostname: string): boolean {
-  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (!h) return true;
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
-  if (h === "metadata" || h === "metadata.google.internal") return true;
-
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (v4) {
-    const octets = v4.slice(1).map(Number);
-    if (octets.some((n) => n > 255)) return false; // 非法 IPv4 交给 fetch 报错
-    const [a, b, c] = octets;
-    if (a === 0 || a === 10 || a === 127) return true; // 本网络 / 私有 / 回环
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
-    if (a === 169 && b === 254) return true; // 链路本地 / 云元数据 169.254.169.254
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
-    if (a === 192 && b === 168) return true; // 192.168/16
-    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0/24, 192.0.2/24
-    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15
-    if (a === 198 && b === 51 && c === 100) return true; // 198.51.100/24
-    if (a === 203 && b === 0 && c === 113) return true; // 203.0.113/24
-    if (a >= 224) return true; // 组播与保留地址
-    return false;
-  }
-
-  if (h.includes(":")) {
-    if (h === "::" || h === "::1") return true;
-    const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h);
-    if (mapped) return isPrivateHostname(mapped[1]);
-    if (/^f[cd][0-9a-f]{0,2}:/.test(h)) return true; // fc00::/7 唯一本地地址
-    if (/^fe[89ab][0-9a-f]?:/.test(h)) return true; // fe80::/10 链路本地
-    if (/^ff[0-9a-f]{2}:/.test(h)) return true; // 组播
-    return false;
-  }
-  return false;
 }
 
 /** 校验并规范化直链；默认拒绝本机/内网地址（allowPrivate=true 时放行，供设置显式开启） */

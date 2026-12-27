@@ -168,7 +168,8 @@ export class AliyunAdapter implements NetdiskAdapter {
    *  - Cookie 字段直接是整段 token JSON、裸 refresh_token（非 JWT）或裸 access_token（JWT）。
    */
   private credentials(ctx: AdapterContext): { refreshToken: string; accessToken: string; cookie: string } {
-    const s = ctx.account?.secret || {};
+    // 防御性边界：只使用属于阿里云盘自己的账号凭证，避免调用方传错账号时把其它网盘 Cookie/Token 发到阿里云盘
+    const s = ctx.account && ctx.account.provider === this.meta.id ? ctx.account.secret || {} : {};
     const cookie = String(s.cookie || "").trim();
     let refreshToken = "";
     let accessToken = "";
@@ -239,7 +240,11 @@ export class AliyunAdapter implements NetdiskAdapter {
             ingestValue(val, "access");
           }
         }
-        if (!matchedPair) ingestValue(cookie, "auto");
+        // 只有整段 Cookie 本身就是一枚「裸 token」时才按 token 处理；
+        // 普通 Cookie 串（如 ctoken=...; foo=bar）不能拿去请求 /v2/account/token。
+        if (!matchedPair && /^[A-Za-z0-9._~+/=-]{20,}$/.test(cookie) && !cookie.includes(";")) {
+          ingestValue(cookie, "auto");
+        }
       }
     }
     return { refreshToken, accessToken, cookie };
@@ -674,20 +679,34 @@ export class AliyunAdapter implements NetdiskAdapter {
 
     let savedCount = 0;
     const failures: string[] = [];
-    await this.withAccessToken(ctx, async (token) => {
-      // 目标盘 ID 需要从用户自己的账号里取（转存要求 to_drive_id）；优先用缓存的真实 drive_id
-      const driveInfo = await this.getDriveInfo(ctx, token);
-      const toDriveId = driveInfo.defaultDriveId || driveInfo.resourceDriveId;
+    // 目标盘 ID 需要从用户自己的账号里取（转存要求 to_drive_id）；优先用缓存的真实 drive_id
+    let token = await this.accessToken(ctx);
+    let driveInfo: { defaultDriveId: string; resourceDriveId: string };
+    try {
+      driveInfo = await this.getDriveInfo(ctx, token);
+    } catch (e) {
+      if (e instanceof AdapterError && e.code === "AUTH_REQUIRED") {
+        this.tokenCache.delete(this.tokenCacheKey(ctx));
+        token = await this.accessToken(ctx);
+        driveInfo = await this.getDriveInfo(ctx, token);
+      } else {
+        throw e;
+      }
+    }
+    const toDriveId = driveInfo.defaultDriveId || driveInfo.resourceDriveId;
+    if (!toDriveId) throw new AdapterError("ALIYUN_NO_DRIVE", "无法确定阿里云盘默认存储空间，暂时无法转存。");
 
-      for (const item of items) {
-        const body: Record<string, unknown> = {
-          share_id: context.shareKey,
-          file_id: String(item.meta?.fileId || item.id),
-          to_drive_id: toDriveId,
-          to_parent_file_id: toDir,
-          auto_rename: true,
-        };
-        if (rawDrive) body.share_drive_id = rawDrive;
+    type CopyAttempt = { ok?: boolean; authError?: string; failure?: string; networkError?: boolean };
+    for (const item of items) {
+      const body: Record<string, unknown> = {
+        share_id: context.shareKey,
+        file_id: String(item.meta?.fileId || item.id),
+        to_drive_id: toDriveId,
+        to_parent_file_id: toDir,
+        auto_rename: true,
+      };
+      if (rawDrive) body.share_drive_id = rawDrive;
+      const copyOnce = async (): Promise<CopyAttempt> => {
         let res: Awaited<ReturnType<typeof ctx.http.request<any>>>;
         try {
           res = await ctx.http.request<any>(`${API_BASE}/v2/file/copy`, {
@@ -698,19 +717,31 @@ export class AliyunAdapter implements NetdiskAdapter {
             responseType: "json",
           });
         } catch {
-          failures.push(`${item.name}：网络异常，请稍后重试`);
-          continue;
+          return { networkError: true };
         }
         const err = apiErrorCode(res.data, res.status);
-        if (err) {
-          if (isTokenInvalidCode(err)) throw new AdapterError("AUTH_REQUIRED", messageForCode(err, "阿里云盘登录态已失效"));
-          failures.push(`${item.name}：${messageForCode(err, "转存失败")}`);
-          continue;
-        }
-        savedCount += 1;
+        if (!err) return { ok: true };
+        if (isTokenInvalidCode(err)) return { authError: err };
+        return { failure: messageForCode(err, "转存失败") };
+      };
+
+      let attempt = await copyOnce();
+      if (attempt.authError) {
+        // token 在批量中途过期：只刷新一次 token 并重试当前项，绝不重跑整批（否则已成功的文件会被重复 copy、计数也会翻倍）
+        this.tokenCache.delete(this.tokenCacheKey(ctx));
+        token = await this.accessToken(ctx);
+        attempt = await copyOnce();
       }
-      return savedCount;
-    });
+      if (attempt.ok) {
+        savedCount += 1;
+      } else if (attempt.authError) {
+        failures.push(`${item.name}：${messageForCode(attempt.authError, "阿里云盘登录态已失效")}`);
+      } else if (attempt.failure) {
+        failures.push(`${item.name}：${attempt.failure}`);
+      } else {
+        failures.push(`${item.name}：网络异常，请稍后重试`);
+      }
+    }
 
     const ok = savedCount > 0 && failures.length === 0;
     return {

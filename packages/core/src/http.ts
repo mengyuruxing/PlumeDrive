@@ -46,6 +46,57 @@ export interface HttpResponse<T = unknown> {
 
 const proxyAgents = new Map<string, ProxyAgent>();
 
+/**
+ * 判断主机名是否属于本机 / 内网 / 链路本地 / 组播等不应被任意直链访问的地址。
+ * 处理范围：localhost 等本地主机名、IPv4 私有/保留段、IPv6 回环/唯一本地/链路本地/组播，
+ * 以及 Node/WHATWG URL 规范化后的 IPv4-mapped IPv6（如 [::ffff:7f00:1] = 127.0.0.1、[::ffff:a9fe:a9fe] = 169.254.169.254）。
+ */
+export function isPrivateHostname(hostname: string): boolean {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!h) return true;
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  if (h === "metadata" || h === "metadata.google.internal") return true;
+
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some((n) => n > 255)) return false; // 非法 IPv4 交给 fetch 报错
+    const [a, b, c] = octets;
+    if (a === 0 || a === 10 || a === 127) return true; // 本网络 / 私有 / 回环
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+    if (a === 169 && b === 254) return true; // 链路本地 / 云元数据 169.254.169.254
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 168) return true; // 192.168/16
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0/24, 192.0.2/24
+    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15
+    if (a === 198 && b === 51 && c === 100) return true; // 198.51.100/24
+    if (a === 203 && b === 0 && c === 113) return true; // 203.0.113/24
+    if (a >= 224) return true; // 组播与保留地址
+    return false;
+  }
+
+  if (h.includes(":")) {
+    if (h === "::" || h === "::1") return true;
+    // IPv4-mapped IPv6：点分形式 ::ffff:127.0.0.1 或 WHATWG URL 规范化后的十六进制形式 ::ffff:7f00:1
+    if (h.startsWith("::ffff:")) {
+      const rest = h.slice("::ffff:".length);
+      if (rest.includes(".")) return isPrivateHostname(rest);
+      const mm = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+      if (mm) {
+        const hi = parseInt(mm[1], 16);
+        const lo = parseInt(mm[2], 16);
+        const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+        return isPrivateHostname(ipv4);
+      }
+    }
+    if (/^f[cd][0-9a-f]{0,2}:/.test(h)) return true; // fc00::/7 唯一本地地址
+    if (/^fe[89ab][0-9a-f]?:/.test(h)) return true; // fe80::/10 链路本地
+    if (/^ff[0-9a-f]{2}:/.test(h)) return true; // 组播
+    return false;
+  }
+  return false;
+}
+
 export function getProxyAgent(proxy?: string): Dispatcher | undefined {
   const p = proxy?.trim();
   if (!p) return undefined;

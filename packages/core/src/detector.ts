@@ -190,12 +190,15 @@ function cleanUrlToken(raw: string): string {
     if (next === u) break;
     u = next;
   }
+  // 中文标点（，。；：！？、（）【】《》「」『』）基本不会出现在真实直链路径里，出现在 URL 中段即视为说明文本起点
+  const cnPunctIdx = u.search(/[，。；：！？、（）【】《》「」『』]/);
+  if (cnPunctIdx > 0) u = u.slice(0, cnPunctIdx);
   // 只有「网址后直接跟中文说明文本」才截断（例如 https://pan.quark.cn/s/abc提取码:1234）；
   // 纯 URL 的中文路径（如 https://example.com/文件.zip）必须保留，否则直链会被截成错误地址。
   const cnIdx = u.search(/[\u4e00-\u9fff]/);
   if (cnIdx > 0) {
     const tail = u.slice(cnIdx);
-    if (/^(?:提取码|提取碼|访问码|訪問碼|访问密码|訪問密碼|提取密码|解压密码|密码|口令|链接|連結|点击|點擊|复制|複製|来自|來自|分享|有效期|下载|下載|打开|打開|保存|（|【|《|「|『)/.test(tail)) {
+    if (/^(?:提取码|提取碼|访问码|訪問碼|访问密码|訪問密碼|提取密码|解压密码|密码|口令|链接|連結|点击|點擊|复制|複製|来自|來自|分享|有效期|下载|下載|打开|打開|保存|请(?:下载|下載|复制|複製|打开|打開|保存|使用|点击|點擊|访问|訪問|在|用)|谢谢|感謝|感谢|（|【|《|「|『)/.test(tail)) {
       u = u.slice(0, cnIdx);
     }
   }

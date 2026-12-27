@@ -358,7 +358,7 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
     return extractDriveTitle(html, `${info.label} ${id}`);
   }
 
-  private async probeFile(ctx: AdapterContext, id: string): Promise<{ name: string; size: number; mimeType?: string }> {
+  private async probeFile(ctx: AdapterContext, id: string): Promise<{ name: string; size: number; mimeType?: string; strong?: boolean }> {
     // 1) 先用下载端点 HEAD 拿真实文件名与大小（大多数公开文件可用）
     try {
       const dl = `${DRIVE_DOWNLOAD}/download?id=${encodeURIComponent(id)}&export=download&confirm=t&authuser=0`;
@@ -379,6 +379,8 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
         return {
           name: safeName(fileNameFromDisposition(cd), `${id}.bin`),
           size: len,
+          // HEAD 下载端点返回了非 HTML 的 Content-Disposition / Content-Length，是「确实是文件」的强证据
+          strong: true,
           ...(ct ? { mimeType: ct } : {}),
         };
       }
@@ -404,7 +406,7 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
     if (/accounts\.google\.com\/(?:ServiceLogin|signin)|Sign in\s*-\s*Google Accounts/i.test(html)) {
       throw new AdapterError("SHARE_FORBIDDEN", "该 Google Drive 文件未公开（需要登录 Google 账号）或链接已失效。");
     }
-    return { name: safeName(extractDriveTitle(html, `${id}.bin`), `${id}.bin`), size: 0 };
+    return { name: safeName(extractDriveTitle(html, `${id}.bin`), `${id}.bin`), size: 0, strong: false };
   }
 
   async parseShare(ctx: AdapterContext, url: string, _pwd?: string) {
@@ -451,17 +453,9 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
     // open?id= 这类链接无法从路径判断是文件还是文件夹：先按文件夹页面探测，失败再按单文件处理，
     // 避免把公开文件夹（其下载端点可能返回 200 的 HTML 警告页或 zip）误判成单个文件。
     if (ref.ambiguous) {
+      let folderPage: { title: string; files: RemoteFile[] } | null = null;
       try {
-        const page = await this.fetchFolder(ctx, ref.id);
-        return {
-          context: {
-            provider: "gdrive",
-            shareKey: ref.id,
-            raw: { kind: "folder", folderId: ref.id, title: page.title },
-          } as Omit<ShareContext, "accountId">,
-          title: page.title,
-          files: page.files,
-        };
+        folderPage = await this.fetchFolder(ctx, ref.id);
       } catch (e) {
         if (
           !(e instanceof AdapterError) ||
@@ -470,6 +464,62 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
           throw e;
         }
         // 不是文件夹（或文件夹页面不可用），继续按单文件解析
+      }
+      if (folderPage && folderPage.files.length > 0) {
+        return {
+          context: {
+            provider: "gdrive",
+            shareKey: ref.id,
+            raw: { kind: "folder", folderId: ref.id, title: folderPage.title },
+          } as Omit<ShareContext, "accountId">,
+          title: folderPage.title,
+          files: folderPage.files,
+        };
+      }
+      if (folderPage) {
+        // 文件夹页面解析成功但为空：可能是真·空文件夹，也可能是文件 ID 被 Google 返回了空数组。
+        // 只有在下载端点有「确实是文件」的强证据时才改判为单文件，否则保留空文件夹结果。
+        try {
+          const info = await this.probeFile(ctx, ref.id);
+          if (info.strong) {
+            const file: RemoteFile = {
+              id: ref.id,
+              parentId: "root",
+              name: info.name,
+              isDir: false,
+              size: info.size,
+              ...(info.mimeType ? { mimeType: info.mimeType } : {}),
+              provider: "gdrive",
+              meta: { kind: "file", fileId: ref.id },
+            };
+            return {
+              context: {
+                provider: "gdrive",
+                shareKey: ref.id,
+                raw: { kind: "file", fileId: ref.id, title: info.name },
+              } as Omit<ShareContext, "accountId">,
+              title: info.name,
+              files: [file],
+            };
+          }
+        } catch (e) {
+          if (
+            !(e instanceof AdapterError) ||
+            (e.code !== "SHARE_NOT_FOUND" && e.code !== "SHARE_FORBIDDEN" && e.code !== "GDRIVE_PARSE_FAILED" && e.code !== "GDRIVE_HTTP_ERROR")
+          ) {
+            throw e;
+          }
+          // 文件探测确认不是文件：按空文件夹返回
+        }
+        return {
+          context: {
+            provider: "gdrive",
+            shareKey: ref.id,
+            raw: { kind: "folder", folderId: ref.id, title: folderPage.title },
+          } as Omit<ShareContext, "accountId">,
+          title: folderPage.title,
+          files: [],
+        };
       }
     }
 

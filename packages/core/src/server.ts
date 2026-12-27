@@ -33,6 +33,7 @@ import type {
 } from "./types.js";
 import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./adapters/base.js";
 import { createAdapterRegistry, listProviderMetas } from "./adapters/index.js";
+import { normalizeDirectUrl } from "./adapters/direct.js";
 import { Vault } from "./vault.js";
 import { AccountStore } from "./accounts.js";
 import { detectLinks, extractPwd, stripToShareUrl } from "./detector.js";
@@ -538,7 +539,19 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       if (!ad.meta.capabilities.parseShare) {
         throw new AdapterError("SHARE_UNSUPPORTED", `${ad.meta.shortName} 暂不支持分享链接解析，请在「网盘文件」中直接浏览下载。`);
       }
-      const acc = input.accountId ? accounts.get(input.accountId) : accounts.findDefault(found.provider);
+      let acc: StoredAccount | undefined;
+      if (input.accountId) {
+        const picked = accounts.get(input.accountId);
+        if (picked && picked.provider !== found.provider) {
+          throw new AdapterError(
+            "ACCOUNT_PROVIDER_MISMATCH",
+            `所选账号属于「${picked.provider}」，不能用于解析「${found.provider}」分享；请选择同一家网盘的账号或留空。`,
+          );
+        }
+        acc = picked;
+      } else {
+        acc = accounts.findDefault(found.provider);
+      }
       const ctx = makeCtx(acc || undefined);
       const parsed = await ad.parseShare(ctx, found.cleanUrl, pwd);
       const id = crypto.randomUUID();
@@ -608,12 +621,16 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
           const matched = findMatchingFile(l, batch) || batch[0];
           const rel = (matched && dirOf.get(matched.id)) || [];
           const saveDir = joinSafe(rootTarget, rel);
+          // 通用直链分享的下载地址同样受内网限制约束；其它网盘/本地存储（WebDAV/OpenList）保持既有行为
+          const allowPrivate = rec.view.provider === "direct" ? settings.allowPrivateDirect === true : true;
+          const safeUrl = rec.view.provider === "direct" ? normalizeDirectUrl(l.url, { allowPrivate }) : l.url;
           const task = downloadManager.enqueue(
-            { ...l, fileName: l.fileName || matched?.name || "download.bin" },
+            { ...l, url: safeUrl, fileName: l.fileName || matched?.name || "download.bin" },
             saveDir,
             {
               provider: rec.view.provider,
               accountId: rec.view.accountId,
+              allowPrivateNetwork: allowPrivate,
               refreshLink: matched ? async () => {
                 const freshAccount = (rec.view.accountId ? accounts.get(rec.view.accountId) : undefined) || rec.account;
                 const freshLinks = await rec.adapter.getShareDownloadLinks(makeCtx(freshAccount), rec.context, [matched]);
@@ -735,10 +752,13 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
         }
         throw new AdapterError("BAD_URL", "请输入有效的 http(s) 下载链接。");
       }
+      // 下载接口与解析接口共用同一套直链安全校验（协议、凭据、默认拒绝本机/内网地址）
+      const allowPrivate = settings.allowPrivateDirect === true;
+      const safeUrl = normalizeDirectUrl(url, { allowPrivate });
       return downloadManager.enqueue(
-        { url, fileName: input.fileName || guessFileNameFromUrl(url) || "download.bin", headers: input.headers, canRange: true },
+        { url: safeUrl, fileName: input.fileName || guessFileNameFromUrl(safeUrl) || "download.bin", headers: input.headers, canRange: true },
         input.targetDir?.trim() || settings.downloadDir,
-        { provider: input.provider || "direct" },
+        { provider: input.provider || "direct", allowPrivateNetwork: allowPrivate },
       );
     },
 
