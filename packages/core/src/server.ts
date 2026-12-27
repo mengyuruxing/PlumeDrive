@@ -515,7 +515,17 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       const text = input.textOrUrl;
       const cleanUrl = stripToShareUrl(text);
       const pwd = input.pwd || extractPwd(text);
-      const found = findProviderByUrl(text);
+      let found = findProviderByUrl(text);
+      if (!found) {
+        // 兜底：识别不出网盘、但确实是 http(s) 地址时，走通用直链适配器，
+        // 让「任意文件直链」也能解析（重命名为真实文件名、探测大小与断点续传能力）。
+        const detected = detectLinks(text)[0];
+        const looksLikeHttpUrl = /^https?:\/\//i.test(cleanUrl);
+        const isDirectLike = !detected || detected.provider === "direct" || detected.provider === "video" || detected.provider === "unknown";
+        if (registry.has("direct") && looksLikeHttpUrl && isDirectLike) {
+          found = { provider: "direct" as ProviderId, cleanUrl, pwd };
+        }
+      }
       if (!found) {
         throw new AdapterError("UNSUPPORTED_URL", `无法识别该链接属于哪家网盘，或链接格式不完整：${cleanUrl.slice(0, 120)}`);
       }
