@@ -58,6 +58,13 @@ async function main() {
       ? JSON.parse(toolsText.split("\n").find((l) => l.startsWith("data:")).slice(5).trim())
       : JSON.parse(toolsText);
     console.log("✓ MCP tools/list OK:", parsed.result.tools.map((t) => t.name).join(", "));
+    if (parsed.result.tools.length !== 12) {
+      throw new Error(`MCP tools/list 数量应为 12，实际 ${parsed.result.tools.length}`);
+    }
+    const toolNames = parsed.result.tools.map((t) => t.name);
+    for (const removed of ["detect_links", "list_providers", "download_share", "save_share"]) {
+      if (toolNames.includes(removed)) throw new Error(`MCP tools/list 仍暴露旧工具名 ${removed}`);
+    }
 
     const callRes = await fetch(mcpUrl, {
       method: "POST",
@@ -66,11 +73,11 @@ async function main() {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "detect_links", arguments: { text: "https://www.123pan.com/s/abcdef 密码: 8888" } },
+        params: { name: "parse_share", arguments: { text: "https://www.123pan.com/s/abcdef 密码: 8888", mode: "detect" } },
       }),
     });
     const callText = await callRes.text();
-    console.log("✓ MCP tools/call detect_links status:", callRes.status, "preview:", callText.slice(0, 240).replace(/\n/g, " "));
+    console.log("✓ MCP tools/call parse_share(mode=detect) status:", callRes.status, "preview:", callText.slice(0, 240).replace(/\n/g, " "));
   }
   console.log("\n全部冒烟测试通过 ✅");
 }

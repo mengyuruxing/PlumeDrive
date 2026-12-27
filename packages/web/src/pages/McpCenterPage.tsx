@@ -3,6 +3,7 @@ import {
   Bot, Copy, FileCode2, KeyRound, RefreshCw, ShieldCheck, Terminal, Wand2,
 } from "lucide-react";
 import { api, errorMessage } from "../api";
+import { MCP_FALLBACK_INSTRUCTIONS, MCP_FALLBACK_TOOL_COUNT } from "../mcp-fallback";
 import { useApp } from "../store";
 import { cn, copyText, formatTime } from "../utils";
 import { JsonHighlight } from "../components/FileVisuals";
@@ -96,7 +97,7 @@ export function McpCenterPage() {
       "```",
       "",
       "## 2. 工具调用规范",
-      instructions || "连接后使用 MCP 工具列表中的 parse_share、download_share、list_accounts 等工具；先 parse_share 拿 parseId，再用 download_share 下载。",
+      instructions || MCP_FALLBACK_INSTRUCTIONS,
     ].join("\n");
   };
 
@@ -247,7 +248,7 @@ export function McpCenterPage() {
         <GlassCard className="mcp-panel-card">
           <div className="mcp-card-head">
             <span className="mcp-card-title">已暴露给 AI 的 MCP 工具</span>
-            <span className="mcp-muted-text" style={{ marginBottom: 0 }}>{mcpStatus.tools?.length || 14} 个</span>
+            <span className="mcp-muted-text" style={{ marginBottom: 0 }}>{mcpStatus.tools?.length || MCP_FALLBACK_TOOL_COUNT} 个</span>
           </div>
           <div className="mcp-tools-grid">
             {(mcpStatus.tools || []).map((t) => (

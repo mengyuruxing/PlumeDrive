@@ -1138,12 +1138,19 @@ async function main() {
       return { localPath: d.parsed.tasks[0].localPath };
     });
 
-    await run("MCP detect_links / get_account_help 辅助下载工具正常", async () => {
-      const det = await mcpCall(mcpUrl, "detect_links", { text: "夸克 https://pan.quark.cn/s/abc123456 提取码: abcd 以及磁力 magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" });
+    await run("MCP parse_share(mode=detect) / list_accounts(includeProviders) / get_account_help 辅助工具正常", async () => {
+      const det = await mcpCall(mcpUrl, "parse_share", { text: "夸克 https://pan.quark.cn/s/abc123456 提取码: abcd 以及磁力 magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", mode: "detect" });
       if (det.isError) throw new Error(det.rawText.slice(0, 150));
+      if (det.parsed?.mode !== "detect" || !Array.isArray(det.parsed?.links) || det.parsed.links.length < 2) {
+        throw new Error("parse_share(mode=detect) 未识别出文案链接: " + det.rawText.slice(0, 150));
+      }
+      const accounts = await mcpCall(mcpUrl, "list_accounts", { includeProviders: true });
+      if (accounts.isError || !Array.isArray(accounts.parsed?.providers) || accounts.parsed.providers.length === 0) {
+        throw new Error("list_accounts(includeProviders=true) 未返回网盘平台能力: " + accounts.rawText.slice(0, 150));
+      }
       const help = await mcpCall(mcpUrl, "get_account_help", { provider: "quark" });
       if (help.isError || !Array.isArray(help.parsed) || !help.parsed.length) throw new Error("get_account_help 返回异常");
-      return { detected: JSON.stringify(det.parsed).slice(0, 100) };
+      return { detected: JSON.stringify(det.parsed.links).slice(0, 100), providers: accounts.parsed.providers.length };
     });
 
     await run("默认配置（allowPrivateDirect=false）下下载接口与直链解析拒绝本机/内网/IPv4-mapped 地址且不创建任务", async () => {
