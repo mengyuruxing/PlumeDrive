@@ -42,7 +42,7 @@ AI 可调用工具（**12 个**，自动带 `plumedrive_` 前缀，按使用场�
 - **浏览与搜索自己的网盘**：`list_drive_files` · `search_drive_files`；
 - **任务与登录**：`get_download_tasks` · `control_download_task` · `get_account_help`。
 
-> 工具面已从 14 个收敛为 12 个：`detect_links` 并入 `parse_share(mode="detect")`，`list_providers` 并入 `list_accounts(includeProviders=true)`；`download_share` / `save_share` 更名为 `download_share_to_local` / `save_share_to_cloud` 以强化“下载到本地”与“转存网盘”的区分。旧工具名仍作为隐藏兼容别名可直接调用，但不再出现在 `tools/list` 中。
+> 工具面已从 14 个收敛为 12 个：`detect_links` 并入 `parse_share(mode="detect")`，`list_providers` 并入 `list_accounts(includeProviders=true)`；`download_share` / `save_share` 更名为 `download_share_to_local` / `save_share_to_cloud` 以强化“下载到本地”与“转存网盘”的区分。旧工具名仍作为隐藏兼容别名可直接调用且保持旧返回形状（`detect_links` 仍返回含 `raw` 的数组、`list_providers` 仍返回 provider 数组），但不再出现在 `tools/list` 中。
 
 ## 下载与安装（Windows 免安装便携版）
 

@@ -4,6 +4,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { z } from "zod";
 import type { CoreFacade } from "../facade.js";
 import type { DownloadTaskInfo, McpLogEntry, McpToolInfo } from "../types.js";
+import { PLUME_MCP_TOOL_CATALOG } from "./catalog.js";
 
 function textResult(data: unknown) {
   return { content: [{ type: "text" as const, text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }] };
@@ -62,6 +63,8 @@ export interface LegacyToolAlias {
   to: string;
   /** 调用旧工具名时对入参做兼容转换 */
   mapArgs?: (args: Record<string, unknown>) => Record<string, unknown>;
+  /** 旧工具返回形状与规范工具不同时，按旧形状返回数据（参数已通过规范工具 schema 校验） */
+  legacyRun?: (facade: CoreFacade, args: any) => Promise<unknown> | unknown;
   note: string;
 }
 
@@ -73,12 +76,23 @@ export const LEGACY_TOOL_ALIASES: Record<string, LegacyToolAlias> = {
   list_providers: {
     to: "list_accounts",
     mapArgs: (args) => ({ ...args, includeProviders: true }),
-    note: "list_providers 已并入 list_accounts，等价于 list_accounts({ includeProviders: true })",
+    legacyRun: (f) => {
+      const accs = f.listAccounts();
+      return f.listProviders().map((p) => ({
+        id: p.id,
+        name: p.name,
+        capabilities: p.capabilities,
+        authMethods: p.authMethods,
+        accountCount: accs.filter((a) => a.provider === p.id).length,
+      }));
+    },
+    note: "list_providers 已并入 list_accounts，旧调用仍返回旧的 provider 数组；等价新用法为 list_accounts({ includeProviders: true })",
   },
   detect_links: {
     to: "parse_share",
     mapArgs: (args) => ({ ...args, mode: "detect" }),
-    note: "detect_links 已并入 parse_share，等价于 parse_share({ text, mode: \"detect\" })",
+    legacyRun: (f, args) => f.detectLinks(args.text),
+    note: "detect_links 已并入 parse_share，旧调用仍返回旧的 ParsedUrl 数组（含 raw 字段）；等价新用法为 parse_share({ text, mode: \"detect\" })",
   },
   download_share: {
     to: "download_share_to_local",
@@ -100,11 +114,9 @@ interface PlumeToolDefinition {
 }
 
 function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
-  return [
+  const runtimeTools: Omit<PlumeToolDefinition, "title" | "description">[] = [
     {
       name: "list_accounts",
-      title: "网盘账号与平台能力",
-      description: "列出已登录的网盘账号（不含 Cookie 等敏感凭证）；传 includeProviders=true 时同时返回所有支持的网盘平台、各自能力（分享解析/转存/下载）、登录方式与账号数量，用于判断某网盘是否支持转存/下载或挑选目标账号。",
       schema: {
         provider: z.string().optional().describe("可选：按网盘 ID 过滤，如 quark、baidu、pan123、aliyun"),
         includeProviders: z.boolean().optional().default(false).describe("是否同时返回支持的网盘平台、能力与账号数（默认 false，仅返回账号）"),
@@ -128,8 +140,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "parse_share",
-      title: "解析分享链接 / 识别文案链接",
-      description: "解析网盘分享链接或整段分享文案，返回文件列表与 parseId（供 download_share_to_local 下载到本地或 save_share_to_cloud 转存网盘）。传 mode=\"detect\" 时只识别整段文案里的全部网盘分享链接、磁力链接与提取码，不做解析。提取码会自动识别，不需要先向用户索要。",
       schema: {
         text: z.string().min(1).describe("分享链接 URL 或整段分享文案（mode=\"detect\" 时为待识别文本；提取码会自动识别）"),
         pwd: z.string().optional().describe("提取码（可选，文案里有会自动提取）"),
@@ -168,8 +178,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "list_share_folder",
-      title: "列出分享子文件夹",
-      description: "列出分享链接中某个子文件夹下的文件（先用 parse_share 得到 parseId，folderId 为文件夹条目 id）。",
       schema: {
         parseId: z.string().describe("parse_share 返回的 parseId"),
         folderId: z.string().optional().describe("子文件夹的 id（不填返回根目录）"),
@@ -182,8 +190,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "download_share_to_local",
-      title: "下载到本地电脑｜下载分享文件",
-      description: "【下载到本地电脑，不是转存网盘】把网盘分享链接里的文件直接下载到本机硬盘（文件夹自动递归展开），返回本地完整保存路径（savePath/localPath），随后可直接读取本地文件。当用户要把文件保存到自己电脑、下载下来或发给自己时使用本工具；若用户只是想把文件保存进自己的网盘账号，请改用 save_share_to_cloud。",
       schema: {
         parseId: z.string().describe("parse_share 返回的 parseId"),
         fileIds: z.array(z.string()).describe("要下载的文件 id 数组；下载全部传 [\"*\"]；文件夹会自动递归展开"),
@@ -203,8 +209,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "save_share_to_cloud",
-      title: "转存到网盘｜保存到我的网盘（不下载到本地）",
-      description: "【转存到网盘，不下载到本地电脑】把分享链接中的文件保存到用户自己已登录的网盘账号目录。仅当用户明确说“转存/保存到我的网盘/存进网盘”时使用；如果用户要下载到电脑、读取本地文件内容或需要本地路径，请改用 download_share_to_local。",
       schema: {
         parseId: z.string().describe("parse_share 返回的 parseId"),
         fileIds: z.array(z.string()).describe("要转存的文件 id 数组，全部传 [\"*\"]"),
@@ -218,8 +222,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "download_direct",
-      title: "下载到本地电脑｜HTTP 直链",
-      description: "【下载到本地电脑，不是转存网盘】把 HTTP/HTTPS 直链文件直接下载到本机指定目录，返回本地保存路径。",
       schema: {
         url: z.string().url().describe("HTTP/HTTPS 直链 URL"),
         fileName: z.string().optional().describe("可选：保存的文件名"),
@@ -237,8 +239,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "list_drive_files",
-      title: "浏览我的网盘目录",
-      description: "列出自己已登录网盘账号中的目录文件（accountId 先用 list_accounts 查询，folderId 不填为根目录）。",
       schema: {
         accountId: z.string().describe("已登录网盘账号 ID（先用 list_accounts 查询）"),
         folderId: z.string().optional().describe("目录 ID 或路径，不填为根目录"),
@@ -251,8 +251,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "download_drive_files",
-      title: "下载到本地电脑｜下载我的网盘文件",
-      description: "【下载到本地电脑，不是转存】把已登录网盘账号里的文件直接下载到本机硬盘（文件夹自动递归展开），返回本地完整保存路径；不是把文件复制或转存到其他网盘账号。",
       schema: {
         accountId: z.string().describe("已登录网盘账号 ID（先用 list_accounts 查询）"),
         fileIds: z.array(z.string()).describe("要下载的文件/文件夹 id 数组；文件夹会自动递归展开"),
@@ -271,8 +269,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "search_drive_files",
-      title: "搜索我的网盘文件",
-      description: "在已登录网盘账号里按关键词搜索文件名，返回文件 id 供 download_drive_files 下载到本地。",
       schema: {
         accountId: z.string().describe("已登录网盘账号 ID（先用 list_accounts 查询）"),
         keyword: z.string().describe("搜索关键词"),
@@ -285,8 +281,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "get_download_tasks",
-      title: "查询本地下载任务",
-      description: "查询本机下载任务的实时进度、下载速度、完成状态和本地保存路径（用于 wait=false 的分享/直链/个人盘下载任务）。",
       schema: {
         taskId: z.string().optional().describe("指定任务 ID（不填返回全部任务）"),
       },
@@ -299,8 +293,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "control_download_task",
-      title: "控制本地下载任务",
-      description: "控制本地下载任务（暂停/继续/重试/取消）。",
       schema: {
         taskId: z.string().describe("下载任务 ID（先用 get_download_tasks 查询）"),
         action: z.enum(["pause", "resume", "retry", "cancel"]).describe("控制动作"),
@@ -314,8 +306,6 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
     },
     {
       name: "get_account_help",
-      title: "网盘登录方式与指引",
-      description: "获取各网盘支持的登录方式、登录地址与分步操作指引（含风险提示），用于引导用户去 PlumeDrive「账号中心」登录或处理凭证失效。",
       schema: {
         provider: z.string().optional().describe("网盘 ID（不填返回全部网盘指引）"),
       },
@@ -327,13 +317,16 @@ function buildTools(getFacade: () => CoreFacade): PlumeToolDefinition[] {
       },
     },
   ];
+  const runtimeByName = new Map(runtimeTools.map((t) => [t.name, t]));
+  return PLUME_MCP_TOOL_CATALOG.map((meta) => {
+    const runtime = runtimeByName.get(meta.name);
+    if (!runtime) throw new Error(`MCP 工具 ${meta.name} 未在 catalog.ts 中声明运行时实现`);
+    return { ...runtime, title: meta.title, description: meta.description };
+  });
 }
 
-// 与 createMcpServer 构建出的工具定义共用同一份元数据，避免摘要清单与 tools/list 漂移；兼容别名不在此列出
-const TOOL_DEFINITIONS = buildTools(() => {
-  throw new Error("facade unavailable during metadata build");
-});
-export const TOOL_SUMMARIES: McpToolInfo[] = TOOL_DEFINITIONS.map(({ name, description }) => ({ name, description }));
+// 与 createMcpServer 构建出的工具定义共用 catalog.ts 同一份元数据，避免摘要清单与 tools/list 漂移；兼容别名不在此列出
+export const TOOL_SUMMARIES: McpToolInfo[] = PLUME_MCP_TOOL_CATALOG.map(({ name, description }) => ({ name, description }));
 
 export function listPlumeMcpTools(): McpToolInfo[] {
   return TOOL_SUMMARIES;
@@ -382,7 +375,9 @@ export function createMcpServer(getFacade: () => CoreFacade, onLog?: (entry: Mcp
     let ok = true;
     let res: any;
     try {
-      res = await tool.run(parsed.data);
+      res = alias?.legacyRun
+        ? textResult(await alias.legacyRun(getFacade(), parsed.data))
+        : await tool.run(parsed.data);
     } catch (e) {
       ok = false;
       res = errorResult(e);

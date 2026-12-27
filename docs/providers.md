@@ -103,7 +103,7 @@ MCP 工具面共 **12 个**，能力判断以 `ProviderMeta.capabilities` 为准
 - **转存到网盘（不下载到本地）**：`save_share_to_cloud`，仅当 `capabilities.saveShare` 为真时可用；天翼云盘、Google Drive、OneDrive、通用直链、OpenList、WebDAV 等 `saveShare: false` 的网盘会给出明确提示而不是静默失败。目标账号与目录通过 `list_accounts` 查询。
 - **浏览/搜索个人盘**：`list_drive_files`、`search_drive_files` 依据 `capabilities.listOwnFiles` / `capabilities.search`；OpenList、WebDAV 等桥接存储按各自适配器能力提供。
 - **任务与登录**：`get_download_tasks`、`control_download_task` 管理本地下载任务；`get_account_help` 返回各网盘的登录方式、登录地址、分步指引与风险提示。
-- **旧工具名兼容**：`detect_links`、`list_providers`、`download_share`、`save_share` 作为隐藏兼容别名保留（不出现在 `tools/list`，分别路由到 `parse_share(mode="detect")`、`list_accounts(includeProviders=true)`、`download_share_to_local`、`save_share_to_cloud`）。
+- **旧工具名兼容**：`detect_links`、`list_providers`、`download_share`、`save_share` 作为隐藏兼容别名保留（不出现在 `tools/list`，分别路由到 `parse_share(mode="detect")`、`list_accounts(includeProviders=true)`、`download_share_to_local`、`save_share_to_cloud`），并保持旧返回形状：`detect_links` 仍返回含 `raw` 的 `ParsedUrl[]` 数组，`list_providers` 仍返回旧的 provider 数组。
 
 ## 四、测试方式
 

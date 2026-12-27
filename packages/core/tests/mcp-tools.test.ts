@@ -6,6 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CoreFacade } from "../src/facade.js";
 import { createMcpServer, LEGACY_TOOL_ALIASES, listPlumeMcpTools, PLUME_MCP_INSTRUCTIONS } from "../src/mcp/tools.js";
 import type { AccountInfo, DownloadTaskInfo, McpLogEntry, ParsedUrl, ProviderMeta, RemoteFile, ShareParseResult } from "../src/types.js";
+import { MCP_FALLBACK_INSTRUCTIONS, MCP_FALLBACK_TOOL_COUNT, PREVIEW_TOOLS } from "../../web/src/mcp-fallback";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 
@@ -201,11 +202,29 @@ describe("MCP 工具面收敛", () => {
         expect(LEGACY_TOOL_ALIASES[oldName]).toBeTruthy();
       }
 
-      // Web 端离线预览工具清单（packages/web/src/preview.ts）必须与规范工具名保持一致
-      const previewSrc = fs.readFileSync(path.join(repoRoot, "packages/web/src/preview.ts"), "utf8");
-      const previewBlock = previewSrc.match(/export const PREVIEW_TOOLS: McpToolInfo\[\] = \[([\s\S]*?)\n\];/)?.[1] || "";
-      const previewNames = Array.from(previewBlock.matchAll(/\{\s*name:\s*"([^"]+)"/g)).map((m) => m[1]);
-      expect(previewNames).toEqual(names);
+      // Web 端离线预览/兜底直接引用规范清单，工具列表、数量兜底与失败文案必须与后端一致
+      expect(PREVIEW_TOOLS).toEqual(summaries);
+      expect(MCP_FALLBACK_TOOL_COUNT).toBe(names.length);
+      expect(MCP_FALLBACK_TOOL_COUNT).toBe(12);
+      expect(MCP_FALLBACK_INSTRUCTIONS).toContain("parse_share");
+      expect(MCP_FALLBACK_INSTRUCTIONS).toContain("download_share_to_local");
+      expect(MCP_FALLBACK_INSTRUCTIONS).toContain("save_share_to_cloud");
+      expect(MCP_FALLBACK_INSTRUCTIONS).toContain("list_accounts");
+      const fallbackScrubbed = MCP_FALLBACK_INSTRUCTIONS
+        .replaceAll("download_share_to_local", "")
+        .replaceAll("save_share_to_cloud", "");
+      expect(fallbackScrubbed).not.toContain("download_share");
+      expect(fallbackScrubbed).not.toContain("save_share");
+      const dashboardSrc = fs.readFileSync(path.join(repoRoot, "packages/web/src/pages/DashboardPage.tsx"), "utf8");
+      const mcpCenterSrc = fs.readFileSync(path.join(repoRoot, "packages/web/src/pages/McpCenterPage.tsx"), "utf8");
+      expect(dashboardSrc).toContain("MCP_FALLBACK_TOOL_COUNT");
+      expect(dashboardSrc).not.toContain("|| 14");
+      expect(mcpCenterSrc).toContain("MCP_FALLBACK_TOOL_COUNT");
+      expect(mcpCenterSrc).toContain("MCP_FALLBACK_INSTRUCTIONS");
+      expect(mcpCenterSrc).not.toContain("|| 14");
+      const mcpCenterScrubbed = mcpCenterSrc.replaceAll("download_share_to_local", "").replaceAll("save_share_to_cloud", "");
+      expect(mcpCenterScrubbed).not.toContain("download_share");
+      expect(mcpCenterScrubbed).not.toContain("save_share");
 
       for (const tool of listed.tools) {
         expect((tool as any).title).toBeTruthy();
@@ -331,14 +350,29 @@ describe("MCP 工具面收敛", () => {
       const det = await client.callTool({ name: "detect_links", arguments: { text: "夸克 https://pan.quark.cn/s/abc123" } });
       expect(det.isError).toBeFalsy();
       const detBody = parseTextResult(det as any);
-      expect(detBody.mode).toBe("detect");
-      expect(detBody.links).toHaveLength(2);
+      // 旧脚本按数组读取：detect_links 必须返回旧的 ParsedUrl[]（含 raw 字段）
+      expect(Array.isArray(detBody)).toBe(true);
+      expect(detBody).toHaveLength(2);
+      expect(detBody[0]).toMatchObject({
+        raw: "https://pan.quark.cn/s/abc123",
+        url: "https://pan.quark.cn/s/abc123",
+        provider: "quark",
+        pwd: "abcd",
+        valid: true,
+      });
+      expect(detBody[1].provider).toBe("magnet");
+      expect(detBody.map((l: any) => l.raw)).toEqual(["https://pan.quark.cn/s/abc123", "magnet:?xt=urn:btih:0123"]);
 
       const providers = await client.callTool({ name: "list_providers", arguments: {} });
       expect(providers.isError).toBeFalsy();
       const provBody = parseTextResult(providers as any);
-      expect(provBody.providers.map((p: any) => p.id)).toEqual(["quark", "aligo"]);
-      expect(provBody.accounts).toHaveLength(1);
+      // 旧脚本按数组读取：list_providers 必须返回旧的 provider 数组
+      expect(Array.isArray(provBody)).toBe(true);
+      expect(provBody.map((p: any) => p.id)).toEqual(["quark", "aligo"]);
+      expect(provBody[0]).toMatchObject({ name: "夸克网盘", accountCount: 1, authMethods: ["cookie"] });
+      expect(provBody[0].capabilities.saveShare).toBe(true);
+      expect(provBody[1]).toMatchObject({ name: "天翼云盘", accountCount: 0 });
+      expect(provBody[1].capabilities.saveShare).toBe(false);
 
       const dl = await client.callTool({ name: "download_share", arguments: { parseId: "parse-1", fileIds: ["*"], targetDir: "D:\\out" } });
       expect(dl.isError).toBeFalsy();
