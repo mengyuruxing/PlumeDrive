@@ -57,14 +57,17 @@ interface DesktopBridge {
     label?: string;
     apiBase: string;
     sessionToken: string;
+    locale?: string;
   }): Promise<{ ok: boolean; account?: AccountInfo; message?: string; cookiePreview?: string }>;
   captureCookiesOnly(input: {
     url: string;
     cookieDomains: string[];
     cookieSuccessKeys: string[];
+    locale?: string;
   }): Promise<{ ok: boolean; cookie?: string; message?: string }>;
   setTrafficLightVisibility?(visible: boolean): Promise<void>;
   setTitleBarOverlay(opts: { color: string; symbolColor: string }): Promise<void>;
+  setLanguage?(locale: string): void;
 }
 
 /** 读取主进程通过 webPreferences.additionalArguments 注入的参数 */
@@ -98,6 +101,7 @@ const bridge: DesktopBridge = {
 
   setTrafficLightVisibility: (visible: boolean) => invokeVoid("window:traffic-light", Boolean(visible)),
   setTitleBarOverlay: (opts: { color: string; symbolColor: string }) => invokeVoid("window:set-titlebar-overlay", opts),
+  setLanguage: (locale: string) => { ipcRenderer.send("app:set-language", locale); },
 };
 
 contextBridge.exposeInMainWorld("plumeDesktop", bridge);

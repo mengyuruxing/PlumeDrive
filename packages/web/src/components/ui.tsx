@@ -14,6 +14,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 import { cn } from "../utils";
+import { useI18n } from "../i18n/context";
 
 export const SPRING_SOFT = { type: "spring", stiffness: 360, damping: 28, mass: 0.8 } as const;
 export const SPRING_CRISP = { type: "spring", stiffness: 500, damping: 35 } as const;
@@ -219,8 +220,9 @@ export function ModalShell({
 }
 
 export function ModalCloseButton({ onClick }: { onClick: () => void }) {
+  const { t } = useI18n();
   return (
-    <button type="button" className="icon-btn" onClick={onClick} aria-label="关闭">
+    <button type="button" className="icon-btn" onClick={onClick} aria-label={t("common.close")}>
       <X size={17} />
     </button>
   );
@@ -275,6 +277,7 @@ export function stop(e: ReactMouseEvent | React.SyntheticEvent) {
 
 /** 行内错误横幅 */
 export function InlineError({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const { t } = useI18n();
   if (!message) return null;
   return (
     <div
@@ -294,7 +297,7 @@ export function InlineError({ message, onRetry }: { message: string; onRetry?: (
       <span style={{ flex: 1, minWidth: 0, wordBreak: "break-word" }}>{message}</span>
       {onRetry && (
         <button type="button" className="btn btn-sm" onClick={onRetry}>
-          重试
+          {t("common.retry")}
         </button>
       )}
     </div>

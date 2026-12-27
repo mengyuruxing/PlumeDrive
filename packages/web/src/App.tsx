@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { WifiOff } from "lucide-react";
 import { AppProvider, useApp } from "./store";
+import { I18nProvider, useI18n } from "./i18n/context";
 import { Titlebar } from "./components/Titlebar";
 import { Sidebar } from "./components/Sidebar";
 import { CommandPalette } from "./components/CommandPalette";
@@ -20,6 +21,7 @@ const AddAccountModal = lazy(() => import("./components/AddAccountModal").then((
 
 function Shell() {
   const { page, navParams, backendOnline, commandOpen, setCommandOpen, accountModal } = useApp();
+  const { t } = useI18n();
   const [modalEverOpened, setModalEverOpened] = useState(false);
   if (accountModal.open && !modalEverOpened) setModalEverOpened(true);
 
@@ -53,7 +55,7 @@ function Shell() {
             {!backendOnline && (
               <div className="offline-bar flex items-center gap-2">
                 <WifiOff size={14} />
-                <span>后端核心服务正在连接/重连中…</span>
+                <span>{t("app.offlineBanner")}</span>
               </div>
             )}
             <div className="main-scroll">
@@ -63,7 +65,7 @@ function Shell() {
                 animate={{ opacity: 1 }}
                 transition={{ duration: 0.12, ease: "easeOut" }}
               >
-                <Suspense fallback={<div className="page-wrap text-sm text-3" style={{ paddingTop: 40, textAlign: "center" }}>加载中…</div>}>
+                <Suspense fallback={<div className="page-wrap text-sm text-3" style={{ paddingTop: 40, textAlign: "center" }}>{t("common.loading")}</div>}>
                   {page === "dashboard" && <DashboardPage />}
                   {page === "parse" && <ParsePage key={navParams.nonce || "parse"} />}
                   {page === "files" && <FilesPage key={navParams.nonce || "files"} />}
@@ -93,7 +95,9 @@ function Shell() {
 export default function App() {
   return (
     <AppProvider>
-      <Shell />
+      <I18nProvider>
+        <Shell />
+      </I18nProvider>
     </AppProvider>
   );
 }

@@ -6,6 +6,7 @@
  * License: AGPL-3.0-or-later
  */
 import { ipcRenderer } from "electron";
+import { normalizeDesktopLocale, translateDesktop, type DesktopLocale } from "./desktopI18n";
 
 type StatusTone = "info" | "ok" | "warn" | "error";
 
@@ -19,7 +20,13 @@ const TONES: Record<StatusTone, string> = {
   error: "#fb7185",
 };
 
-let currentText = "正在监听登录状态";
+function readInitialLocale(): DesktopLocale {
+  const hit = process.argv.find((a) => typeof a === "string" && a.startsWith("--plume-locale="));
+  return (hit ? normalizeDesktopLocale(hit.slice("--plume-locale=".length)) : undefined) || "zh-CN";
+}
+
+let currentLocale: DesktopLocale = readInitialLocale();
+let currentText = translateDesktop(currentLocale, "login.listening");
 let currentTone: StatusTone = "info";
 let submitting = false;
 
@@ -110,15 +117,13 @@ function ensureToolbar(): void {
   btn.className = "btn";
   btn.id = "plume-login-finish-btn";
   btn.type = "button";
-  btn.textContent = "完成并导入";
+  btn.textContent = translateDesktop(currentLocale, "login.finishImport");
   btn.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     if (submitting) return;
     submitting = true;
-    btn.disabled = true;
-    btn.textContent = "读取中…";
-    updateStatus("正在读取登录凭证…", "info");
+    updateStatus(translateDesktop(currentLocale, "login.readingCreds"), "info");
     ipcRenderer.send("plume-login-manual-finish");
   });
 
@@ -142,15 +147,13 @@ function applyStatus(): void {
   if (pill) pill.style.setProperty("--tone", TONES[currentTone] || TONES.info);
   if (btn) {
     btn.disabled = submitting;
-    btn.textContent = submitting ? "读取中…" : "完成并导入";
+    btn.textContent = translateDesktop(currentLocale, submitting ? "login.reading" : "login.finishImport");
   }
 }
 
 function updateStatus(text: string, tone: StatusTone = "info"): void {
-  currentText = typeof text === "string" && text.trim() ? text.trim() : "正在监听登录状态";
+  currentText = typeof text === "string" && text.trim() ? text.trim() : translateDesktop(currentLocale, "login.listening");
   currentTone = tone;
-  // 收到主进程状态即视为一次保存结束（成功会关窗；失败则恢复按钮允许重试）
-  submitting = currentText.startsWith("正在读取") || currentText.startsWith("正在保存") || currentText.startsWith("已检测到登录态，正在保存");
   applyStatus();
 }
 
@@ -162,8 +165,14 @@ function bootstrap(): void {
   }, 2500);
 }
 
-// 主进程：did-navigate / dom-ready 时通知检查并重新注入；也可携带当前状态文本
-ipcRenderer.on("plume-login-reinject", (_event, payload?: { text?: string; tone?: StatusTone }) => {
+// 主进程：did-navigate / dom-ready / 语言切换时通知检查并重新注入；携带当前状态文本、忙碌标记与语言
+ipcRenderer.on("plume-login-reinject", (_event, payload?: { text?: string; tone?: StatusTone; busy?: boolean; locale?: string }) => {
+  if (payload && typeof payload.locale === "string") {
+    currentLocale = normalizeDesktopLocale(payload.locale) || currentLocale;
+  }
+  if (payload && typeof payload.busy === "boolean") {
+    submitting = payload.busy;
+  }
   if (payload && typeof payload.text === "string") {
     currentText = payload.text;
     currentTone = payload.tone || "info";

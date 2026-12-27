@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, session } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainEvent, Session } from "electron";
+import { dt, getDesktopLocale, setDesktopLocale, type DesktopKey, type DesktopParams } from "./desktopI18n";
 
 /** 现代桌面 Chrome UA：不带 Electron 字样，避免夸克/百度等返回访客态或拒绝访问 */
 const USER_AGENT =
@@ -40,6 +41,7 @@ export interface BrowserLoginInput {
   label?: string;
   apiBase: string;
   sessionToken?: string;
+  locale?: string;
 }
 
 export interface BrowserLoginOutput {
@@ -53,6 +55,7 @@ export interface CaptureCookiesInput {
   url: string;
   cookieDomains?: string[];
   cookieSuccessKeys?: string[];
+  locale?: string;
 }
 
 export interface CaptureCookiesOutput {
@@ -95,6 +98,7 @@ interface LoginSessionParams {
   apiBase?: string;
   sessionToken?: string;
   parent?: BrowserWindow | null;
+  locale?: string;
 }
 
 interface LoginSessionResult {
@@ -387,13 +391,14 @@ export async function collectCookies(ses: Session, domains: string[], successKey
 
 function buildCookiePreview(col: CollectedCookies): string {
   const count = Object.keys(col.record).length;
-  const keyNote = col.presentKeys.length ? `（关键凭证：${col.presentKeys.join("、")}）` : "";
-  return `已捕获 ${count} 项 Cookie 字段${keyNote}，具体内容已脱敏`;
+  const sep = /^(zh|ja)/.test(getDesktopLocale()) ? "、" : ", ";
+  const keyNote = col.presentKeys.length ? dt("login.cookieKeyNote", { keys: col.presentKeys.join(sep) }) : "";
+  return dt("login.cookiePreview", { count, keyNote });
 }
 
 function shorten(text: string, maxLen: number): string {
   const clean = String(text ?? "").replace(/\s+/g, " ").trim();
-  if (!clean) return "未知错误";
+  if (!clean) return dt("login.unknownError");
   return clean.length > maxLen ? clean.slice(0, maxLen) + "…" : clean;
 }
 
@@ -425,15 +430,25 @@ async function saveCookiesToBackend(
     const errMsg =
       (data && typeof data === "object" && data.error && typeof data.error.message === "string" && data.error.message) ||
       (typeof data === "string" && data.trim() ? shorten(data, 160) : "") ||
-      (res.ok ? "后端返回的账号信息不完整，请重试" : `保存凭证失败（HTTP ${res.status}）`);
+      (res.ok ? dt("login.saveIncomplete") : dt("login.saveHttpFailed", { status: res.status }));
     return { ok: false, message: errMsg };
   } catch (e: any) {
-    if (e?.name === "AbortError") return { ok: false, message: "保存凭证超时，请检查网络后重试" };
-    return { ok: false, message: `无法连接后端服务：${e?.message || e}` };
+    if (e?.name === "AbortError") return { ok: false, message: dt("login.saveTimeout") };
+    return { ok: false, message: dt("login.backendUnreachable", { error: e?.message || String(e) }) };
   }
 }
 
 // ───────────────────────────── 子窗口会话 ─────────────────────────────
+
+const activeLoginRefreshes = new Set<() => void>();
+
+/** 主窗口切换语言时立即同步已打开的登录窗口标题、状态文案与悬浮按钮 */
+export function setActiveLoginLocale(locale: unknown): void {
+  setDesktopLocale(locale);
+  for (const fn of Array.from(activeLoginRefreshes)) {
+    try { fn(); } catch { /* ignore */ }
+  }
+}
 
 function computeChildPosition(parent: BrowserWindow | null | undefined, width: number, height: number): { x: number; y: number } | null {
   if (!parent || parent.isDestroyed()) return null;
@@ -488,36 +503,50 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
 
     const width = 1080;
     const height = 760;
-    const title =
-      params.mode === "save"
-        ? `登录 ${params.shortName} - 登录后凭证将自动保存`
-        : `登录 ${params.shortName} - 完成登录后自动读取 Cookie`;
+    const computeTitle = () =>
+      dt(params.mode === "save" ? "login.titleSave" : "login.titleCapture", { name: params.shortName });
 
     const tracked = new Set<BrowserWindow>();
     let settled = false;
     let finishing = false;
     let timedOut = false;
     let pollBusy = false;
-    let status: { text: string; tone: StatusTone } = { text: "正在监听登录状态", tone: "info" };
+    let status: { key: DesktopKey; params?: DesktopParams; tone: StatusTone } = { key: "login.listening", tone: "info" };
     let prevSig: string | null = null;
     let stableCount = 0;
     let failedSig: string | null = null;
     let pollTimer: NodeJS.Timeout | null = null;
     let timeoutTimer: NodeJS.Timeout | null = null;
+    let mainWinRef: BrowserWindow | null = null;
+    let manualReading = false;
+
+    const statusText = () => dt(status.key, status.params);
 
     function reinject(win: BrowserWindow): void {
       try {
         if (settled || win.isDestroyed() || win.webContents.isDestroyed()) return;
-        win.webContents.send("plume-login-reinject", { text: status.text, tone: status.tone });
+        win.webContents.send("plume-login-reinject", { text: statusText(), tone: status.tone, busy: finishing || manualReading, locale: getDesktopLocale() });
       } catch {
         /* 窗口可能正在销毁 */
       }
     }
 
-    function pushStatus(text: string, tone: StatusTone = "info"): void {
-      status = { text: text || "正在监听登录状态", tone };
+    function broadcastStatus(): void {
       for (const w of tracked) reinject(w);
     }
+
+    function pushStatus(key: DesktopKey, tone: StatusTone = "info", paramsData?: DesktopParams): void {
+      status = { key, params: paramsData, tone };
+      broadcastStatus();
+    }
+
+    const refreshLocale = () => {
+      try {
+        if (!settled && mainWinRef && !mainWinRef.isDestroyed()) mainWinRef.setTitle(computeTitle());
+      } catch { /* ignore */ }
+      broadcastStatus();
+    };
+    activeLoginRefreshes.add(refreshLocale);
 
     function finish(result: LoginSessionResult): void {
       if (settled) return;
@@ -525,6 +554,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       if (pollTimer) clearInterval(pollTimer);
       if (timeoutTimer) clearTimeout(timeoutTimer);
       ipcMain.removeListener("plume-login-manual-finish", onManualFinish);
+      activeLoginRefreshes.delete(refreshLocale);
       for (const w of Array.from(tracked)) {
         try {
           if (!w.isDestroyed()) w.destroy();
@@ -538,8 +568,8 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
     }
 
     function finishTimeout(): void {
-      pushStatus("登录超时，请重试", "error");
-      finish({ ok: false, message: "登录超时，请重试" });
+      pushStatus("login.timeout", "error");
+      finish({ ok: false, message: dt("login.timeout") });
     }
 
     async function submit(col: CollectedCookies): Promise<void> {
@@ -547,11 +577,11 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       finishing = true;
       try {
         if (params.mode === "capture") {
-          pushStatus("已检测到登录凭证，正在读取…", "ok");
+          pushStatus("login.capturedReading", "ok");
           finish({ ok: true, cookie: col.cookie, cookiePreview: buildCookiePreview(col) });
           return;
         }
-        pushStatus("正在校验并保存登录凭证…", "info");
+        pushStatus("login.verifyingSaving", "info");
         const res = await saveCookiesToBackend(
           params.apiBase || "",
           { provider: params.provider, label: params.label?.trim() || undefined, cookies: col.record, token: col.token },
@@ -562,20 +592,21 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
           finish({
             ok: true,
             account: res.account,
-            message: "登录成功，已安全保存凭证",
+            message: dt("login.loginSuccess"),
             cookiePreview: buildCookiePreview(col),
           });
           return;
         }
         // 后端校验失败：窗口保持打开，提示错误摘要，允许用户继续操作或再次点击「完成并导入」重试
         failedSig = col.successSig || null;
-        pushStatus(`导入失败：${shorten(res.message, 110)}`, "error");
+        pushStatus("login.importFailed", "error", { message: shorten(res.message, 110) });
       } catch (e: any) {
         if (settled) return;
         failedSig = col.successSig || null;
-        pushStatus(`导入失败：${shorten(e?.message || String(e), 44)}`, "error");
+        pushStatus("login.importFailed", "error", { message: shorten(e?.message || String(e), 44) });
       } finally {
         finishing = false;
+        if (!settled) broadcastStatus();
         if (timedOut && !settled) finishTimeout();
       }
     }
@@ -598,7 +629,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
           if (prevSig !== null) {
             prevSig = null;
             stableCount = 0;
-            if (status.tone === "ok") pushStatus("正在监听登录状态", "info");
+            if (status.tone === "ok") pushStatus("login.listening", "info");
           }
           return;
         }
@@ -607,7 +638,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         } else {
           prevSig = col.successSig;
           stableCount = 1;
-          pushStatus("已检测到登录态，正在确认…", "ok");
+          pushStatus("login.detectedConfirming", "ok");
         }
         // 连续两次轮询（间隔 1.8 秒）保持不变 → 自动提交；失败过的签名不再自动重复提交，等用户重登或手动点击
         if (stableCount >= 2 && col.successSig !== failedSig) {
@@ -622,25 +653,31 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
     }
 
     async function handleManualFinish(): Promise<void> {
-      if (settled || finishing) return;
+      if (settled || finishing || manualReading) return;
+      manualReading = true;
       failedSig = null;
-      pushStatus("正在读取登录凭证…", "info");
-      let col: CollectedCookies;
       try {
-        col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
-        col = await attachLocalStorageToken(win, params.provider, col);
-        if (sniffedAuthToken) col.token = sniffedAuthToken; // 优先使用官方前端真实发出的 Authorization 头 token
-        if (sniffedAppToken) { col.token = sniffedAppToken; col.hasSuccess = true; } // 蓝奏优享官方请求里的 appToken
-      } catch {
-        pushStatus("读取 Cookie 失败，请稍后重试", "warn");
-        return;
+        pushStatus("login.readingCreds", "info");
+        let col: CollectedCookies;
+        try {
+          col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);
+          col = await attachLocalStorageToken(win, params.provider, col);
+          if (sniffedAuthToken) col.token = sniffedAuthToken; // 优先使用官方前端真实发出的 Authorization 头 token
+          if (sniffedAppToken) { col.token = sniffedAppToken; col.hasSuccess = true; } // 蓝奏优享官方请求里的 appToken
+        } catch {
+          pushStatus("login.readCookieFailed", "warn");
+          return;
+        }
+        if (settled) return;
+        if (!hasEnoughLoginCookies(params, col)) {
+          pushStatus("login.notLoggedIn", "warn");
+          return;
+        }
+        await submit(col);
+      } finally {
+        manualReading = false;
+        if (!settled) broadcastStatus();
       }
-      if (settled) return;
-      if (!hasEnoughLoginCookies(params, col)) {
-        pushStatus("尚未登录：当前是游客状态或未读到完整登录凭证，请先扫码/账号登录成功后再点完成", "warn");
-        return;
-      }
-      await submit(col);
     }
 
     function onManualFinish(event: IpcMainEvent): void {
@@ -670,8 +707,8 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       wc.on("did-navigate-in-page", () => reinject(win));
       wc.on("did-fail-load", (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
         if (!isMainFrame || errorCode === -3) return; // -3 = ERR_ABORTED（重定向/主动取消）
-        status = { text: `页面加载失败：${shorten(errorDescription || String(errorCode), 40)}，可刷新或重新打开`, tone: "warn" };
-        for (const w of tracked) reinject(w);
+        status = { key: "login.pageLoadFailed", params: { error: shorten(errorDescription || String(errorCode), 40) }, tone: "warn" };
+        broadcastStatus();
         try {
           if (!win.isDestroyed() && !win.isVisible()) win.show();
         } catch {
@@ -690,14 +727,15 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
           backgroundColor: "#ffffff",
           title: params.shortName,
           ...(win.isDestroyed() ? {} : { parent: win }),
-          webPreferences: {
-            session: ses,
-            preload: preloadPath,
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: false,
-            spellcheck: false,
-          },
+            webPreferences: {
+              session: ses,
+              preload: preloadPath,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: false,
+              spellcheck: false,
+              additionalArguments: [`--plume-locale=${getDesktopLocale()}`],
+            },
         };
         return { action: "allow", overrideBrowserWindowOptions: popupOptions };
       });
@@ -712,7 +750,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         });
         win.on("closed", () => {
           tracked.delete(win);
-          if (!settled) finish({ ok: false, message: "已取消登录" });
+          if (!settled) finish({ ok: false, message: dt("login.cancelled") });
         });
       } else {
         win.on("closed", () => tracked.delete(win));
@@ -729,7 +767,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         minWidth: 760,
         minHeight: 560,
         show: false,
-        title,
+        title: computeTitle(),
         ...(resolveLoginIconPath() ? { icon: resolveLoginIconPath() } : {}),
         autoHideMenuBar: true,
         backgroundColor: "#ffffff",
@@ -742,15 +780,18 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
           nodeIntegration: false,
           sandbox: false,
           spellcheck: false,
+          additionalArguments: [`--plume-locale=${getDesktopLocale()}`],
         },
       };
       win = new BrowserWindow(options);
     } catch (e: any) {
       ses.clearStorageData().catch(() => undefined);
-      resolve({ ok: false, message: `无法创建登录窗口：${e?.message || e}` });
+      activeLoginRefreshes.delete(refreshLocale);
+      resolve({ ok: false, message: dt("login.createWindowFailed", { error: e?.message || String(e) }) });
       return;
     }
 
+    mainWinRef = win;
     attachWindow(win, true);
     ipcMain.on("plume-login-manual-finish", onManualFinish);
     pollTimer = setInterval(() => {
@@ -766,7 +807,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
       if (settled) return;
       const code = e?.code || e?.errno;
       if (code === -3 || String(e?.message || "").includes("ERR_ABORTED")) return;
-      pushStatus(`页面加载失败：${shorten(e?.message || String(e), 40)}`, "warn");
+      pushStatus("login.pageLoadFailed", "warn", { error: shorten(e?.message || String(e), 40) });
       try {
         if (!win.isDestroyed()) win.show();
       } catch {
@@ -780,14 +821,15 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
 
 /** 打开内嵌官方登录窗口，扫码/登录后自动抓取 Cookie 并回调后端保存账号 */
 export async function runBrowserLogin(input: BrowserLoginInput, parent?: BrowserWindow | null): Promise<BrowserLoginOutput> {
+  if (input?.locale) setDesktopLocale(input.locale);
   const provider = typeof input?.provider === "string" ? input.provider.trim() : "";
-  if (!provider) return { ok: false, message: "缺少网盘类型 provider" };
+  if (!provider) return { ok: false, message: dt("login.missingProvider") };
   const apiBase = (typeof input?.apiBase === "string" ? input.apiBase : "").replace(/\/+$/, "");
-  if (!isHttpUrl(apiBase)) return { ok: false, message: "后端服务地址无效，无法保存登录凭证" };
+  if (!isHttpUrl(apiBase)) return { ok: false, message: dt("login.invalidApiBase") };
 
   const info = await resolveProviderInfo(apiBase, provider, input?.loginUrl);
   if (!isHttpUrl(info.loginUrl)) {
-    return { ok: false, message: `未找到 ${info.shortName} 的官方登录地址，请检查后端网盘配置或手动填写登录 URL` };
+    return { ok: false, message: dt("login.noLoginUrl", { name: info.shortName }) };
   }
 
   const result = await runLoginSession({
@@ -801,19 +843,21 @@ export async function runBrowserLogin(input: BrowserLoginInput, parent?: Browser
     apiBase,
     sessionToken: input.sessionToken,
     parent,
+    locale: getDesktopLocale(),
   });
 
   if (result.ok) {
-    return { ok: true, account: result.account, message: result.message || "登录成功，已安全保存凭证", cookiePreview: result.cookiePreview };
+    return { ok: true, account: result.account, message: result.message || dt("login.loginSuccess"), cookiePreview: result.cookiePreview };
   }
-  return { ok: false, message: result.message || "登录失败，请重试" };
+  return { ok: false, message: result.message || dt("login.loginFailedRetry") };
 }
 
 /** 仅打开登录窗口抓取 Cookie 字符串（不建账号，供 OpenList 导入等自定义场景） */
 export async function captureCookiesOnly(input: CaptureCookiesInput, parent?: BrowserWindow | null): Promise<CaptureCookiesOutput> {
+  if (input?.locale) setDesktopLocale(input.locale);
   const url = typeof input?.url === "string" ? input.url.trim() : "";
-  if (!isHttpUrl(url)) return { ok: false, message: "仅支持 http/https 登录页面" };
-  let shortName = "自定义站点";
+  if (!isHttpUrl(url)) return { ok: false, message: dt("login.onlyHttpUrl") };
+  let shortName = dt("login.customSite");
   try {
     shortName = new URL(url).hostname;
   } catch {
@@ -827,7 +871,8 @@ export async function captureCookiesOnly(input: CaptureCookiesInput, parent?: Br
     cookieSuccessKeys: normalizeList(input?.cookieSuccessKeys),
     mode: "capture",
     parent,
+    locale: getDesktopLocale(),
   });
   if (result.ok && typeof result.cookie === "string") return { ok: true, cookie: result.cookie };
-  return { ok: false, message: result.message || "未抓取到 Cookie" };
+  return { ok: false, message: result.message || dt("login.noCookieCaptured") };
 }

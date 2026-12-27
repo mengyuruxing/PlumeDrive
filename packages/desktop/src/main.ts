@@ -24,7 +24,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, safeStorage, screen, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
-import { captureCookiesOnly, isHttpUrl, runBrowserLogin } from "./loginWindow";
+import { captureCookiesOnly, isHttpUrl, runBrowserLogin, setActiveLoginLocale } from "./loginWindow";
+import { getDesktopLocale, normalizeDesktopLocale, setDesktopLocale, dt, type DesktopLocale } from "./desktopI18n";
 
 const APP_TITLE = "PlumeDrive 云羽";
 // 可选：便携版支持 --plume-user-data-dir=<目录> 指定独立数据目录（须在单实例锁与 ready 之前设置）
@@ -40,6 +41,36 @@ try {
   }
 } catch (e: any) {
   console.warn(`[PlumeDrive] 解析 --plume-user-data-dir 失败：${e?.message || e}`);
+}
+
+// ── 界面语言持久化（托盘、系统对话框与登录窗口共用） ──────────────
+function localeStoreFile(): string {
+  return path.join(app.getPath("userData"), "ui-locale.json");
+}
+function readPersistedLocale(): DesktopLocale | undefined {
+  try {
+    const p = localeStoreFile();
+    if (!fs.existsSync(p)) return undefined;
+    const j = JSON.parse(fs.readFileSync(p, "utf8")) as { language?: unknown };
+    return normalizeDesktopLocale(j?.language);
+  } catch {
+    return undefined;
+  }
+}
+function persistLocale(locale: DesktopLocale): void {
+  try {
+    fs.mkdirSync(path.dirname(localeStoreFile()), { recursive: true });
+    fs.writeFileSync(localeStoreFile(), JSON.stringify({ language: locale }, null, 2), "utf8");
+  } catch (e: any) {
+    console.warn(`[PlumeDrive] 保存界面语言失败：${e?.message || e}`);
+  }
+}
+setDesktopLocale(readPersistedLocale() || "zh-CN");
+function applyDesktopLanguage(value: unknown): void {
+  const next = setDesktopLocale(value);
+  persistLocale(next);
+  refreshTrayMenu();
+  setActiveLoginLocale(next);
 }
 // 设置 Windows 应用用户模型 ID：让任务栏/Alt+Tab 正确归属并使用我们的图标，而非 Electron 默认图标
 try { app.setAppUserModelId("org.plumedrive.app"); } catch {}
@@ -410,7 +441,7 @@ function createMainWindow(env: MainWindowEnv): BrowserWindow {
       sandbox: false,
       webSecurity: true,
       spellcheck: false,
-      additionalArguments: [`--plume-api-base=${env.apiBase}`, `--plume-session-token=${sessionToken}`],
+      additionalArguments: [`--plume-api-base=${env.apiBase}`, `--plume-session-token=${sessionToken}`, `--plume-locale=${getDesktopLocale()}`],
     },
   };
 
@@ -522,18 +553,31 @@ function buildTrayIcon(): Electron.NativeImage {
   return empty.resize({ width: 16, height: 16 });
 }
 
+function buildTrayMenuTemplate(): MenuItemConstructorOptions[] {
+  return [
+    { label: dt("tray.show"), click: () => showMainWindow() },
+    { label: dt("tray.parse"), click: () => { showMainWindow(); mainWindow?.webContents.send("plume:navigate", "parse"); } },
+    { type: "separator" },
+    { label: dt("tray.quit"), click: () => void quitApplication() },
+  ];
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return;
+  try {
+    tray.setContextMenu(Menu.buildFromTemplate(buildTrayMenuTemplate()));
+    tray.setToolTip(APP_TITLE);
+  } catch {
+    /* ignore */
+  }
+}
+
 function createTray(): void {
   if (tray) return;
   try {
     tray = new Tray(buildTrayIcon());
     tray.setToolTip(APP_TITLE);
-    const menu: MenuItemConstructorOptions[] = [
-      { label: "显示 PlumeDrive", click: () => showMainWindow() },
-      { label: "极速解析（显示窗口）", click: () => { showMainWindow(); mainWindow?.webContents.send("plume:navigate", "parse"); } },
-      { type: "separator" },
-      { label: "退出", click: () => void quitApplication() },
-    ];
-    tray.setContextMenu(Menu.buildFromTemplate(menu));
+    tray.setContextMenu(Menu.buildFromTemplate(buildTrayMenuTemplate()));
     tray.on("click", () => showMainWindow());
     tray.on("double-click", () => showMainWindow());
   } catch (e: any) {
@@ -595,6 +639,10 @@ function senderWindow(event: Electron.IpcMainInvokeEvent): BrowserWindow | null 
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.on("app:set-language", (_event, value: unknown) => {
+    applyDesktopLanguage(value);
+  });
+
   ipcMain.handle("window:minimize", (event) => {
     senderWindow(event)?.minimize();
   });
@@ -636,7 +684,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("dialog:pick-directory", async (event, defaultPath?: unknown) => {
     const win = senderWindow(event);
     const opts: Electron.OpenDialogOptions = {
-      title: "选择文件夹",
+      title: dt("dialog.pickDir"),
       properties: ["openDirectory", "createDirectory"],
       ...(typeof defaultPath === "string" && defaultPath.trim() ? { defaultPath: defaultPath.trim() } : {}),
     };
@@ -657,7 +705,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("shell:open-external", async (_event, url: unknown) => {
-    if (!isHttpUrl(url)) throw new Error("出于安全考虑，仅允许打开 http/https 链接");
+    if (!isHttpUrl(url)) throw new Error(dt("error.httpOnly"));
     await shell.openExternal(url.trim());
   });
 
@@ -698,6 +746,9 @@ if (!gotLock) {
     .whenReady()
     .then(async () => {
       app.setAppUserModelId("org.plumedrive.app");
+      if (!readPersistedLocale()) {
+        try { setDesktopLocale(normalizeDesktopLocale(app.getLocale()) || "zh-CN"); } catch { /* fallback */ }
+      }
       registerIpcHandlers();
       Menu.setApplicationMenu(null);
 
@@ -708,10 +759,10 @@ if (!gotLock) {
         console.error("[PlumeDrive] 后端核心启动失败：", detail);
         await dialog.showMessageBox({
           type: "error",
-          title: `${APP_TITLE} - 启动失败`,
-          message: "无法启动 PlumeDrive 后端核心服务",
-          detail: `${detail}\n\n排查建议：\n1. 在项目根目录运行 pnpm --filter @plumedrive/core build 生成 packages/core/dist/index.js；\n2. 开发源码模式请确认已安装 tsx（pnpm install）；\n3. 或通过环境变量 PLUME_CORE_ENTRY 指定编译后的 core 入口。`,
-          buttons: ["退出"],
+          title: dt("dialog.startupFailedTitle"),
+          message: dt("dialog.startupFailedMessage"),
+          detail: dt("dialog.startupFailedDetail", { detail }),
+          buttons: [dt("tray.quit")],
         });
         isQuitting = true;
         app.quit();
@@ -728,7 +779,7 @@ if (!gotLock) {
     .catch((e: any) => {
       console.error("[PlumeDrive] 启动异常：", e);
       try {
-        dialog.showErrorBox(`${APP_TITLE} - 启动异常`, String(e?.stack || e?.message || e));
+        dialog.showErrorBox(dt("dialog.startupErrorTitle"), String(e?.stack || e?.message || e));
       } catch {
         /* ignore */
       }

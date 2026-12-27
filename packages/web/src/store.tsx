@@ -46,6 +46,7 @@ import {
   type ParseHistoryItem,
 } from "./preview";
 import { clamp } from "./utils";
+import { tGlobal } from "./i18n/core";
 
 export type PageId = "dashboard" | "parse" | "files" | "accounts" | "transfers" | "downloads" | "mcp" | "tools";
 
@@ -582,7 +583,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (!onlineRef.current) {
             // 后端刚刚恢复：全量刷新
             const ok = await refreshAll();
-            if (ok) toast("success", "后端核心服务已恢复连接");
+            if (ok) toast("success", tGlobal("app.reconnected"));
           }
           pollTickRef.current += 1;
           if (pollTickRef.current % 5 === 0) {
@@ -648,17 +649,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (next) {
           setSettings((prev) => ({ ...prev, ...next, webdav: { ...prev.webdav, ...next.webdav }, mcp: { ...prev.mcp, ...next.mcp } }));
           if (typeof opts?.toast === "string") toast("success", opts.toast);
-          else if (opts?.toast === true) toast("success", "设置已保存并即时生效");
+          else if (opts?.toast === true) toast("success", tGlobal("app.settingsSaved"));
         }
         return next;
       } catch (e) {
         if (isNetworkError(e)) {
           setBackendOnline(false);
           // 预览态：允许外观本地生效
-          if (opts?.toast) toast("info", "后端未连接，设置仅在本地预览生效");
+          if (opts?.toast) toast("info", tGlobal("app.offlineLocalPreview"));
           return null;
         }
-        toast("error", errorMessage(e, "保存设置失败"));
+        toast("error", errorMessage(e, tGlobal("app.saveSettingsFailed")));
         refreshSettings();
         return null;
       }
@@ -689,7 +690,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const existing = prev.find((h) => h.url === res.url);
       const item: ParseHistoryItem = {
         id: res.id,
-        title: res.title || "未命名分享",
+        title: res.title || tGlobal("app.untitledShare"),
         url: res.url,
         pwd: res.pwd,
         provider: res.provider,
@@ -741,8 +742,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!id) {
         return {
           id: "direct" as unknown as ProviderId,
-          name: "直链下载",
-          shortName: "直链",
+          name: tGlobal("accounts.capDirectDownload"),
+          shortName: tGlobal("accounts.capDirectDownload"),
           color: "#94a3b8",
           gradient: ["#94a3b8", "#475569"],
           domain: "",

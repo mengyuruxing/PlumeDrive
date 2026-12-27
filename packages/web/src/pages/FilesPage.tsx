@@ -24,6 +24,8 @@ import { api, errorMessage, type ApiError } from "../api";
 import { useApp } from "../store";
 import type { RemoteFile } from "../../../core/src/types";
 import { cn, formatBytes, formatTime } from "../utils";
+import { useI18n } from "../i18n/context";
+import { tGlobal } from "../i18n/core";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { FileKindIcon } from "../components/FileVisuals";
 import { EmptyState, GlassCard, InlineError, SPRING_CRISP, SPRING_SOFT } from "../components/ui";
@@ -45,6 +47,7 @@ export function FilesPage() {
     refreshTasks,
     backendOnline,
   } = useApp();
+  const { t, locale } = useI18n();
 
   const [accountId, setAccountId] = useState<string>("");
   const [path, setPath] = useState<Crumb[]>([]);
@@ -109,7 +112,7 @@ export function FilesPage() {
       } catch (e) {
         if (seq !== reqSeq.current) return;
         setFiles([]);
-        setError(errorMessage(e, "读取目录失败"));
+        setError(errorMessage(e, tGlobal("files.dirReadFailed")));
       } finally {
         if (seq === reqSeq.current) setLoading(false);
       }
@@ -177,7 +180,7 @@ export function FilesPage() {
   const runSearch = async () => {
     const kw = keyword.trim();
     if (!kw) {
-      toast("info", "请输入要搜索的关键词");
+      toast("info", t("files.enterKeyword"));
       return;
     }
     if (!accountId) return;
@@ -191,7 +194,7 @@ export function FilesPage() {
       setSearchResults(Array.isArray(res) ? res : []);
       setSelected(new Set());
     } catch (e) {
-      setSearchError(errorMessage(e, "搜索失败"));
+      setSearchError(errorMessage(e, t("accounts.searchFailed")));
       setSearchResults(null);
     } finally {
       setSearching(false);
@@ -209,9 +212,9 @@ export function FilesPage() {
   const sortedFiles = useMemo(() => {
     return [...visibleFiles].sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-      return (a.name || "").localeCompare(b.name || "", "zh-CN");
+      return (a.name || "").localeCompare(b.name || "", locale);
     });
-  }, [visibleFiles]);
+  }, [visibleFiles, locale]);
 
   const allChecked = sortedFiles.length > 0 && sortedFiles.every((f) => selected.has(f.id));
   const someChecked = sortedFiles.some((f) => selected.has(f.id));
@@ -243,15 +246,15 @@ export function FilesPage() {
         targetDir: settings.downloadDir || undefined,
       });
       const n = res.tasks?.length || 0;
-      toast("success", `已为所选 ${selectedFiles.length} 项创建 ${n} 个下载任务，文件夹会自动递归展开`, "开始下载");
+      toast("success", t("files.selectedCreatedToast", { count: selectedFiles.length, tasks: n }), t("accounts.startDownload"));
       void refreshTasks();
       navigate("downloads");
     } catch (e) {
       const err = e as ApiError;
       if (err?.isAuth) {
-        toast("error", "登录态已失效，请到账号中心重新登录后再试", "需要重新登录");
+        toast("error", t("files.sessionExpired"), t("common.needRelogin"));
       } else {
-        toast("error", errorMessage(e, "创建下载任务失败"));
+        toast("error", errorMessage(e, t("accounts.createTaskFailed")));
       }
     } finally {
       setDownloading(false);
@@ -266,25 +269,25 @@ export function FilesPage() {
           <div>
             <div className="eyebrow">
               <FolderOpen size={12} />
-              网盘文件
+              {t("nav.files")}
             </div>
-            <h1 className="page-title">网盘文件</h1>
-            <p className="page-sub">登录网盘账号后，即可像本地资源管理器一样浏览网盘目录，勾选文件直接多线程下载到本机。</p>
+            <h1 className="page-title">{t("nav.files")}</h1>
+            <p className="page-sub">{t("files.subtitle")}</p>
           </div>
         </div>
         <GlassCard style={{ padding: "40px 20px 46px" }}>
           <EmptyState
             icon={<FolderOpen size={30} />}
-            title="还没有登录任何网盘账号"
-            desc="PlumeDrive 不会读取你的密码。你可以通过桌面端内嵌窗口一键登录，也可以扫码或粘贴 Cookie，凭证只加密保存在本机。"
+            title={t("files.noLoginTitle")}
+            desc={t("files.noLoginDesc")}
             action={
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
                 <motion.button type="button" className="btn btn-primary" whileTap={{ scale: 0.96 }} onClick={() => openAccountModal()}>
                   <Plus size={15} />
-                  去账号中心登录
+                  {t("files.goLogin")}
                 </motion.button>
                 <button type="button" className="btn" onClick={() => navigate("accounts")}>
-                  查看支持的全部网盘
+                  {t("files.viewAllProviders")}
                 </button>
               </div>
             }
@@ -300,14 +303,14 @@ export function FilesPage() {
         <div>
           <div className="eyebrow">
             <FolderOpen size={12} />
-            网盘文件
+            {t("nav.files")}
           </div>
-          <h1 className="page-title">{account ? account.label : "网盘文件"}</h1>
+          <h1 className="page-title">{account ? account.label : t("nav.files")}</h1>
           <p className="page-sub">
             {meta.name} · {account?.nickname || account?.maskedCredential || ""}
             {account?.status === "expired" && (
               <button type="button" className="link-btn" style={{ marginLeft: 8, fontSize: 12 }} onClick={() => openAccountModal(account.provider, { relogin: true })}>
-                登录已过期，点此重新登录
+                {t("files.expiredRelogin")}
               </button>
             )}
           </p>
@@ -333,10 +336,10 @@ export function FilesPage() {
           className="tab-pill"
           style={{ padding: "0 12px 0 10px", borderStyle: "dashed" }}
           onClick={() => openAccountModal()}
-          title="添加新的网盘账号"
+          title={t("files.addAccountTitle")}
         >
           <Plus size={14} />
-          添加账号
+          {t("common.addAccount")}
         </button>
       </div>
 
@@ -344,19 +347,19 @@ export function FilesPage() {
       <GlassCard style={{ padding: "12px 14px", marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 4, flex: "none" }}>
-            <button type="button" className="icon-btn" disabled={path.length === 0 && !searchResults} onClick={() => (searchResults ? clearSearch() : goUp())} title="返回上一级">
+            <button type="button" className="icon-btn" disabled={path.length === 0 && !searchResults} onClick={() => (searchResults ? clearSearch() : goUp())} title={t("common.back")}>
               <ArrowLeft size={16} />
             </button>
-            <button type="button" className="icon-btn" onClick={() => { clearSearch(); void loadDir(accountId, path.length ? path[path.length - 1].id : undefined); }} title="刷新当前目录">
+            <button type="button" className="icon-btn" onClick={() => { clearSearch(); void loadDir(accountId, path.length ? path[path.length - 1].id : undefined); }} title={t("files.refreshDir")}>
               <RefreshCw size={15} className={loading ? "spin" : undefined} />
             </button>
           </div>
 
           {/* 面包屑 */}
           <div className="breadcrumb" style={{ flex: "1 1 220px", minWidth: 160 }}>
-            <button type="button" className={cn(path.length === 0 && !searchResults && "current")} onClick={() => { clearSearch(); goCrumb(-1); }} title="根目录">
+            <button type="button" className={cn(path.length === 0 && !searchResults && "current")} onClick={() => { clearSearch(); goCrumb(-1); }} title={t("common.rootDir")}>
               <Home size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 3 }} />
-              根目录
+              {t("common.rootDir")}
             </button>
             {path.map((c, i) => (
               <span key={`${c.id}-${i}`} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
@@ -371,9 +374,9 @@ export function FilesPage() {
                 <ChevronRight size={12} style={{ color: "var(--text-4)" }} />
                 <span className="pill accent xs" style={{ marginLeft: 2 }}>
                   <Search size={10} />
-                  搜索结果「{keyword.trim()}」
+                  {t("files.searchResultsFor", { kw: keyword.trim() })}
                 </span>
-                <button type="button" className="icon-btn sm" onClick={clearSearch} title="退出搜索，回到目录">
+                <button type="button" className="icon-btn sm" onClick={clearSearch} title={t("files.exitSearch")}>
                   <X size={12} />
                 </button>
               </span>
@@ -385,13 +388,13 @@ export function FilesPage() {
             <input
               className="input sm mono"
               style={{ flex: 1, minWidth: 100 }}
-              placeholder="输入目录 ID 或名称跳转…"
+              placeholder={t("files.dirJumpPlaceholder")}
               value={dirInput}
               onChange={(e) => setDirInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && jumpTo()}
               spellCheck={false}
             />
-            <button type="button" className="btn btn-sm" disabled={!dirInput.trim()} onClick={jumpTo} title="跳转到该目录">
+            <button type="button" className="btn btn-sm" disabled={!dirInput.trim()} onClick={jumpTo} title={t("files.jumpTitle")}>
               <ArrowRight size={13} />
             </button>
           </div>
@@ -402,7 +405,7 @@ export function FilesPage() {
               <Search size={13} />
               <input
                 className="input sm"
-                placeholder="在本账号网盘中搜索…"
+                placeholder={t("files.searchInAccount")}
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void runSearch()}
@@ -423,7 +426,7 @@ export function FilesPage() {
             {account?.status === "expired" && (
               <div style={{ marginTop: 10 }}>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => openAccountModal(account.provider, { relogin: true })}>
-                  重新登录 {meta.shortName}
+                  {t("files.reloginProvider", { name: meta.shortName })}
                 </button>
               </div>
             )}
@@ -442,24 +445,24 @@ export function FilesPage() {
         ) : sortedFiles.length === 0 ? (
           <EmptyState
             icon={searchResults ? <FolderSearch size={28} /> : <FolderOpen size={28} />}
-            title={searchResults ? `没有找到包含「${keyword.trim()}」的文件` : "这个目录是空的"}
+            title={searchResults ? t("files.noSearchFiles", { kw: keyword.trim() }) : t("files.emptyDir")}
             desc={
               searchResults
-                ? "换一个关键词试试，或确认当前账号是否有搜索权限（部分网盘不支持在线搜索）。"
+                ? t("files.searchEmptyDesc")
                 : path.length === 0
-                ? `${meta.shortName} 账号的根目录下没有文件。你可以在「极速解析」中下载或转存文件后再回来查看。`
-                : "返回上一级目录，或使用上方输入框直接填写目录 ID 跳转。"
+                ? t("files.rootEmptyDesc", { name: meta.shortName })
+                : t("files.subEmptyDesc")
             }
             action={
               path.length > 0 && !searchResults ? (
                 <button type="button" className="btn" onClick={goUp}>
                   <ArrowLeft size={14} />
-                  返回上一级
+                  {t("common.back")}
                 </button>
               ) : (
                 <button type="button" className="btn" onClick={() => navigate("parse")}>
                   <FolderSearch size={14} />
-                  去极速解析
+                  {t("common.goParse")}
                 </button>
               )
             }
@@ -474,15 +477,15 @@ export function FilesPage() {
                       type="button"
                       className={cn("tree-checkbox", allChecked && "checked", !allChecked && someChecked && "indeterminate")}
                       onClick={toggleAll}
-                      aria-label={allChecked ? "取消全选" : "全选"}
+                      aria-label={allChecked ? t("common.unselectAll") : t("common.selectAll")}
                     >
                       {allChecked && <Check size={12} strokeWidth={3} />}
                       {!allChecked && someChecked && <span style={{ width: 8, height: 2, background: "#fff", borderRadius: 2 }} />}
                     </button>
                   </th>
-                  <th>名称</th>
-                  <th style={{ width: 120, textAlign: "right" }}>大小</th>
-                  <th style={{ width: 160 }}>修改时间</th>
+                  <th>{t("common.name")}</th>
+                  <th style={{ width: 120, textAlign: "right" }}>{t("common.size")}</th>
+                  <th style={{ width: 160 }}>{t("files.modifiedAt")}</th>
                   <th style={{ width: 84 }} />
                 </tr>
               </thead>
@@ -517,7 +520,7 @@ export function FilesPage() {
                           className={cn("tree-checkbox", checked && "checked")}
                           role="checkbox"
                           aria-checked={checked}
-                          aria-label={`选择 ${f.name}`}
+                          aria-label={t("files.selectItemAria", { name: f.name })}
                           onClick={(e) => {
                             e.stopPropagation();
                             toggle(f.id);
@@ -534,7 +537,7 @@ export function FilesPage() {
                               {f.name}
                             </div>
                             {f.isDir && (
-                              <div className="text-xs text-3">文件夹 · 双击进入</div>
+                              <div className="text-xs text-3">{t("files.folderDblClick")}</div>
                             )}
                           </div>
                         </div>
@@ -556,20 +559,20 @@ export function FilesPage() {
                               } else enterFolder(f);
                             }}
                           >
-                            打开
+                            {t("common.open")}
                             <ChevronRight size={13} />
                           </button>
                         ) : (
                           <button
                             type="button"
                             className="btn btn-sm btn-ghost"
-                            title="下载这个文件到本地"
+                            title={t("files.downloadThisFileTitle")}
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelected(new Set([f.id]));
                             }}
                           >
-                            选择
+                            {t("files.select")}
                           </button>
                         )}
                       </td>
@@ -596,11 +599,11 @@ export function FilesPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
               <span className="pill accent">
                 <Check size={12} />
-                已选 {selectedFiles.length} 项
+                {t("files.selectedItems", { count: selectedFiles.length })}
               </span>
-              <span className="text-2 text-sm num">共 {formatBytes(selectedSize)}</span>
+              <span className="text-2 text-sm num">{t("files.totalSize", { size: formatBytes(selectedSize) })}</span>
               <button type="button" className="link-btn" style={{ fontSize: 12 }} onClick={() => setSelected(new Set())}>
-                取消选择
+                {t("files.clearSelection")}
               </button>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -612,7 +615,7 @@ export function FilesPage() {
                 onClick={() => void downloadSelected()}
               >
                 {downloading ? <LoaderCircle size={15} className="spin" /> : <HardDriveDownload size={15} />}
-                {downloading ? "正在创建任务…" : "下载所选到本地"}
+                {downloading ? t("files.creatingTasks") : t("files.downloadSelectedLocal")}
               </motion.button>
             </div>
           </motion.div>

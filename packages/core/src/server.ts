@@ -42,6 +42,7 @@ import { WebDavServer } from "./services/webdav.js";
 import { PlumeMcpServer } from "./mcp/server.js";
 import { listPlumeMcpTools, PLUME_MCP_INSTRUCTIONS } from "./mcp/tools.js";
 import { Updater, DEFAULT_VERSION, normalizeMirrorPref, type UpdateMode } from "./services/updater.js";
+import { resolveLanguageSetting } from "./language.js";
 
 const VERSION = DEFAULT_VERSION;
 
@@ -112,6 +113,9 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
   next.allowPrivateDirect = next.allowPrivateDirect === true;
   next.webdav.port = Math.min(65535, Math.max(1024, Math.floor(Number(next.webdav.port) || 19090)));
   next.mcp.port = Math.min(65535, Math.max(1024, Math.floor(Number(next.mcp.port) || 18923)));
+  const lang = resolveLanguageSetting(base.language, patch.language);
+  if (lang) next.language = lang;
+  else delete next.language;
   return next;
 }
 

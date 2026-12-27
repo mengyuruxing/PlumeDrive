@@ -1,3 +1,5 @@
+[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Español](./README.es.md) · [Français](./README.fr.md) · [Deutsch](./README.de.md) · [Русский](./README.ru.md) · [Português (Brasil)](./README.pt-BR.md)
+
 # PlumeDrive 云羽网盘 🪶
 
 > **把网盘，交给一句话。** 开源的多网盘聚合登录、分享链接解析高速下载与原生 AI MCP 工作台。
@@ -7,6 +9,7 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 - **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、阿里云盘、123、115、天翼云盘、139 和彩云、蓝奏云、蓝奏优享版、光鸭、Google Drive、OneDrive 等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘；任意 HTTP/HTTPS 文件直链也能自动识别文件名、大小与续传能力后直接下载。
 - **「不用手动 F12」的登录体验**（Electron 桌面版）：点击「网页登录」弹出网盘**官方登录页**，你在里面扫码或账号登录后，程序自动捕获 Cookie 并通过后端校验加密保存；同时支持**界面内二维码扫码登录**、OAuth 跳转登录与手动 Cookie/Token 粘贴，以及桥接本地 [OpenList](https://github.com/OpenListTeam/OpenList)（把 OpenList 已挂载的 40+ 存储直接接入进来）。
 - **苹果式毛玻璃动态设计**：多层半透明磨砂材质、环境流光、内高光折射边框、细腻颗粒噪点、Apple 风格 Spring 弹簧物理动效与 GSAP 波浪入场，支持深浅双主题与多组极光配色。
+- **十语言界面与文档**：应用界面支持简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Русский、Português (Brasil)，可在「扩展与设置」→「界面语言」一键切换并自动持久化（同时同步桌面托盘菜单、系统对话框与内嵌登录窗口）；GitHub README 提供上述 10 种语言版本。
 - **在线检查更新与一键更新**：「扩展与设置」页内置版本与在线更新卡片，从 GitHub 官方 Release 检查新版本；Windows 便携版校验 SHA-256 后自动备份并一键替换程序文件、重启完成更新（账号、设置与下载文件保持不变），源码 / Web 模式只给出 `git pull` 指引，绝不覆盖源码目录。
 
 ## 宣传片
