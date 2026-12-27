@@ -222,7 +222,7 @@ export const ptBR: Record<MessageKey, string> = {
   "tr.targetDirLabel": "Pasta de destino (ID ou caminho)",
   "tr.targetDirHint": "Raiz do Quark/123 é 0; no Baidu use um caminho como /",
   "tr.runningProgress": "Executando {done} / {total}",
-  "tr.processedCount": "{count} processados",
+  "tr.processedCount": "Processados: {count}",
   "tr.batchRunning": "Salvando em lote…",
   "tr.startBatch": "Iniciar lote",
   "tr.details": "Detalhes da execução",

@@ -222,7 +222,7 @@ export const es: Record<MessageKey, string> = {
   "tr.targetDirLabel": "Carpeta de destino (ID o ruta)",
   "tr.targetDirHint": "La raíz de Quark/123 es 0; para Baidu usa una ruta como /",
   "tr.runningProgress": "Ejecutando {done} / {total}",
-  "tr.processedCount": "{count} procesados",
+  "tr.processedCount": "Procesados: {count}",
   "tr.batchRunning": "Guardando por lotes…",
   "tr.startBatch": "Iniciar guardado por lotes",
   "tr.details": "Detalle de ejecución",

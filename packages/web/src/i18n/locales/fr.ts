@@ -222,7 +222,7 @@ export const fr: Record<MessageKey, string> = {
   "tr.targetDirLabel": "Dossier cible (ID ou chemin)",
   "tr.targetDirHint": "La racine de Quark/123 est 0 ; pour Baidu saisissez un chemin comme /",
   "tr.runningProgress": "Exécution {done} / {total}",
-  "tr.processedCount": "{count} traités",
+  "tr.processedCount": "Traités : {count}",
   "tr.batchRunning": "Transfert groupé en cours…",
   "tr.startBatch": "Lancer le transfert groupé",
   "tr.details": "Détails d'exécution",

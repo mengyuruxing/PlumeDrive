@@ -41,6 +41,14 @@ import {
 } from "../../web/src/i18n/providerCopy";
 import { localizedBackendText } from "../../web/src/i18n/backendText";
 import { LOCALIZED_MCP_TOOL_NAMES, localizedMcpInstructions, localizedMcpToolDescription } from "../../web/src/i18n/mcpCopy";
+import {
+  localizeAutoUpdateReason,
+  localizeUpdateBackendError,
+  localizeUpdateCaughtError,
+  localizeUpdateSourceLabel,
+  localizeUpdateSourceName,
+  localizeUpdateStage,
+} from "../../web/src/i18n/updateCopy";
 import { PLUME_MCP_TOOL_NAMES } from "../src/mcp/catalog.js";
 import { timeAgo, formatDuration } from "../../web/src/utils";
 import {
@@ -479,15 +487,15 @@ describe("持久化与设置接入、README 多语言、静态集成守卫", () 
       "accounts.resultsFound", "accounts.supportedSummary", "accounts.importedToast", "accounts.loggedInCountTitle",
       "files.selectedItems", "files.selectedCreatedToast", "parse.detectedCount", "parse.selectedSummary",
       "parse.saveSelectedNote", "parse.totalItems", "parse.downloadCreatedToast", "parse.pwdCountSuffix",
-      "tr.batchDoneToast", "settings.supportedStorageVal",
+      "tr.batchDoneToast", "tr.processedCount", "settings.supportedStorageVal",
     ];
     const params = { count: 1, total: 1, active: 1, ok: 1, tasks: 1, size: "1 MB" } as const;
     const badByLocale: Partial<Record<Locale, RegExp>> = {
       en: /\b1 (tasks|items|accounts|results|platforms|records|links|download tasks|selected items|access codes)\b/i,
-      es: /\b1 (tareas|cuentas|resultados|plataformas|registros|enlaces|elementos|códigos|descargas|ítems)\b/i,
-      fr: /\b1 (tâches|comptes|résultats|plateformes|enregistrements|liens|éléments|codes)\b/i,
+      es: /\b1 (tareas|cuentas|resultados|plataformas|registros|enlaces|elementos|códigos|descargas|ítems|procesados)\b/i,
+      fr: /\b1 (tâches|comptes|résultats|plateformes|enregistrements|liens|éléments|codes|traités)\b/i,
       de: /\b1 (Aufgaben|Konten|Ergebnisse|Plattformen|Einträge|Links|Elemente|Zugriffscodes|Downloads)\b/i,
-      "pt-BR": /\b1 (tarefas|contas|resultados|plataformas|registros|links|itens|códigos|downloads)\b/i,
+      "pt-BR": /\b1 (tarefas|contas|resultados|plataformas|registros|links|itens|códigos|downloads|processados)\b/i,
     };
     for (const [loc, bad] of Object.entries(badByLocale) as Array<[Locale, RegExp]>) {
       for (const key of countKeys) {
@@ -519,5 +527,80 @@ describe("持久化与设置接入、README 多语言、静态集成守卫", () 
       expect(content, `${file} still has old 14-tool list`).not.toContain("`list_providers` · `list_accounts` · `detect_links`");
       expect(content, `${file} still labels Lanzou VIP`).not.toContain("Lanzou VIP");
     }
+  });
+
+  it("在线更新卡片：已知阶段/来源/不可更新原因/错误本地化，未知动态后端文本加标识", () => {
+    // 阶段
+    const fetching = "正在获取最新版本信息（自动切换官方/镜像源）…";
+    expect(localizeUpdateStage(fetching, "en")).toBe("Fetching latest version info (auto-switching official/mirror sources)…");
+    expect(localizeUpdateStage("正在下载 test.zip…", "ko")).toBe("test.zip 다운로드 중…");
+    expect(localizeUpdateStage("正在校验更新包完整性（SHA-256）…", "ja")).toContain("SHA-256");
+    expect(localizeUpdateStage("正在解压并核对版本…", "ru")).toContain("Распаковка");
+    expect(localizeUpdateStage("更新包已就绪，即将重启 App 完成更新…", "fr")).toContain("redémarrage");
+    expect(localizeUpdateStage("源 1/3 · GitHub 官方直连：正在连接…", "en")).toBe("Source 1/3 · GitHub official direct: Connecting…");
+    expect(localizeUpdateStage("源 2/3 · gh-proxy.com：已下载 1.2/3.4 MB（35%，1.2 MB/s）", "es")).toBe("Fuente 2/3 · gh-proxy.com: Descargando el paquete de actualización…");
+    expect(localizeUpdateStage("源 2/3 · GitHub 官方直连（PowerShell 系统代理）：正在校验 SHA-256…", "de")).toContain("PowerShell-Systemproxy");
+    expect(localizeUpdateStage("SHA-256 校验通过（下载源：GitHub 官方直连）", "pt-BR")).toContain("GitHub oficial direto");
+    expect(localizeUpdateStage("未知后端阶段", "en")).toBe("Server message: 未知后端阶段");
+    expect(localizeUpdateStage("Server message: 未知后端阶段", "en")).toBe("Server message: 未知后端阶段");
+    expect(localizeUpdateStage(fetching, "zh-CN")).toBe(fetching);
+
+    // 版本来源
+    expect(localizeUpdateSourceLabel("GitHub 官方接口", "en")).toBe("GitHub official API");
+    expect(localizeUpdateSourceLabel("GitHub 官方网页（API 限流/直连自动切换）", "fr")).toContain("GitHub");
+    expect(localizeUpdateSourceLabel("镜像元数据交叉核对（gh-proxy.com + ghproxy.net）", "de")).toContain("gh-proxy.com + ghproxy.net");
+    expect(localizeUpdateSourceLabel("未知来源字节", "en")).toBe("Server message: 未知来源字节");
+    expect(localizeUpdateSourceLabel("GitHub 官方接口", "zh-CN")).toBe("GitHub 官方接口");
+    expect(localizeUpdateSourceName("GitHub 官方直连", "ko")).toBe("GitHub 공식 직접 연결");
+    expect(localizeUpdateSourceName("镜像源", "ru")).toBe("Зеркальный источник");
+    expect(localizeUpdateSourceName("gh-proxy.com", "en")).toBe("gh-proxy.com");
+
+    // 不可自动更新原因（按 mode 枚举本地化；zh-CN 保留后端原文）
+    expect(localizeAutoUpdateReason("installed", "后端原文", "en")).toContain("Installed layout");
+    expect(localizeAutoUpdateReason("source", "后端原文", "ja")).toContain("ソース / Web サービスモード");
+    expect(localizeAutoUpdateReason("dev", "后端原文", "ko")).toContain("개발 실행 모드");
+    expect(localizeAutoUpdateReason("unsupported", "后端原文", "es")).toContain("Este entorno");
+    expect(localizeAutoUpdateReason("source", "后端原文", "zh-CN")).toBe("后端原文");
+
+    // 检查失败与上次更新失败原因
+    const composite = "无法获取最新版本信息（官方接口/网页与镜像均不可达：官方 API 返回空版本号；fetch failed）";
+    const enComposite = localizeUpdateBackendError(composite, "en");
+    expect(enComposite).toContain("Could not get the latest version info");
+    expect(enComposite).toContain("The official API returned an empty version number");
+    expect(enComposite).not.toContain("官方 API");
+    expect(localizeUpdateBackendError("GitHub 返回的版本号为空", "ja")).toContain("バージョン番号");
+    expect(localizeUpdateBackendError("无法连接 GitHub 检查更新：fetch failed", "ru")).toContain("Не удалось подключиться к GitHub");
+    expect(localizeUpdateBackendError("未知检查失败原因", "en")).toBe("Server message: 未知检查失败原因");
+    expect(localizeUpdateBackendError("Server message: 未知检查失败原因", "en")).toBe("Server message: 未知检查失败原因");
+    expect(localizeUpdateBackendError("未知检查失败原因", "zh-CN")).toBe("未知检查失败原因");
+    expect(localizeUpdateBackendError("更新辅助脚本超时未完成，请检查网络/权限或查看 update.log", "fr")).toContain("update.log");
+    expect(localizeUpdateBackendError("当前已是最新版本（1.2.3）", "es")).toBe("Ya está actualizado (1.2.3)");
+    expect(localizeUpdateBackendError("更新包 SHA-256 校验不一致（期望 abc123，实际 def456），已拒绝安装", "de")).toContain("abc123");
+    expect(localizeUpdateBackendError("该 Release 尚未上传 Windows 便携更新包（x.zip），请稍后再试或前往 Releases 页面查看。", "pt-BR")).toContain("Releases");
+    expect(localizeUpdateBackendError("未能获得可信的 SHA-256 摘要（不足），已拒绝安装", "ko")).toContain("SHA-256");
+    expect(localizeUpdateCaughtError("Server message: 当前已是最新版本（1.2.3）", "es")).toBe("Ya está actualizado (1.2.3)");
+    expect(localizeUpdateCaughtError("La red falló", "es")).toBe("La red falló");
+
+    const toolsSrc = readRepo("packages/web/src/pages/ToolsPage.tsx");
+    expect(toolsSrc).toContain("localizeUpdateBackendError(res.updateInfo.error");
+    expect(toolsSrc).toContain("localizeUpdateCaughtError(errorMessage(e)");
+    expect(toolsSrc).toContain("localizeUpdateStage(view?.stage");
+    expect(toolsSrc).toContain("localizeUpdateSourceLabel(info.sourceLabel");
+    expect(toolsSrc).toContain("localizeAutoUpdateReason(info.mode, info.autoUpdateReason");
+    expect(toolsSrc).toContain("localizeUpdateBackendError(lastResult.message");
+  });
+
+  it("es/fr/pt-BR 的“已处理”计数在 1 时为标签写法，不出现 1 procesados/traités/processados", () => {
+    expect(translate("es", "tr.processedCount", { count: 1 })).toBe("Procesados: 1");
+    expect(translate("fr", "tr.processedCount", { count: 1 })).toBe("Traités : 1");
+    expect(translate("pt-BR", "tr.processedCount", { count: 1 })).toBe("Processados: 1");
+    for (const loc of ["es", "fr", "pt-BR"] as Locale[]) {
+      const text = translate(loc, "tr.processedCount", { count: 1 });
+      expect(text).not.toMatch(/\b1\s+(procesados|traités|processados)\b/i);
+    }
+    // 多数量仍正确显示数值
+    expect(translate("es", "tr.processedCount", { count: 5 })).toBe("Procesados: 5");
+    expect(translate("fr", "tr.processedCount", { count: 5 })).toBe("Traités : 5");
+    expect(translate("pt-BR", "tr.processedCount", { count: 5 })).toBe("Processados: 5");
   });
 });

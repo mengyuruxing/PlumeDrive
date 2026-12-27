@@ -8,6 +8,14 @@ import { useApp } from "../store";
 import { cn, copyText, getDesktop } from "../utils";
 import { useI18n } from "../i18n/context";
 import type { MessageKey, TranslateParams } from "../i18n/core";
+import {
+  localizeAutoUpdateReason,
+  localizeUpdateBackendError,
+  localizeUpdateCaughtError,
+  localizeUpdateSourceLabel,
+  localizeUpdateSourceName,
+  localizeUpdateStage,
+} from "../i18n/updateCopy";
 import { BrandLogo } from "../components/BrandLogo";
 import { GlassCard, Segmented, Toggle } from "../components/ui";
 
@@ -261,7 +269,7 @@ function updateModeText(mode: UpdateInfo["mode"], t: (key: MessageKey, params?: 
 /** 版本与在线更新卡片：多源检查 Release，Windows 便携版自动测速选镜像 + 强校验 SHA-256 后一键更新并自动重启 */
 function UpdateCard() {
   const { overview, toast, settings, saveSettings } = useApp();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [live, setLive] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
@@ -292,9 +300,9 @@ function UpdateCard() {
     try {
       const res = await api.updateCheck(force);
       setInfo(res.updateInfo);
-      if (res.updateInfo.error) setError(res.updateInfo.error);
+      if (res.updateInfo.error) setError(localizeUpdateBackendError(res.updateInfo.error, locale));
     } catch (e) {
-      setError(errorMessage(e));
+      setError(localizeUpdateCaughtError(errorMessage(e), locale));
     } finally {
       setChecking(false);
     }
@@ -355,7 +363,7 @@ function UpdateCard() {
       const res = await api.updateApply();
       window.clearInterval(poll);
       setRestarting(true);
-      toast("success", res.mirrorUsed ? t("settings.updateAppliedRestartingMirror", { version: res.version, mirror: res.mirrorUsed }) : t("settings.updateAppliedRestarting", { version: res.version }));
+      toast("success", res.mirrorUsed ? t("settings.updateAppliedRestartingMirror", { version: res.version, mirror: localizeUpdateSourceName(res.mirrorUsed, locale) }) : t("settings.updateAppliedRestarting", { version: res.version }));
       const deadline = Date.now() + 180000;
       const target = res.version;
       while (Date.now() < deadline) {
@@ -378,7 +386,7 @@ function UpdateCard() {
       window.clearInterval(poll);
       setApplying(false);
       setLive(null);
-      setError(errorMessage(e));
+      setError(localizeUpdateCaughtError(errorMessage(e), locale));
       try {
         const s = await api.updateStatus();
         setInfo(s.updateInfo);
@@ -387,11 +395,17 @@ function UpdateCard() {
   };
 
   const busy = checking || applying || restarting;
-  const stageText = applying || restarting ? (view?.stage || "") : "";
+  const stageText = applying || restarting ? localizeUpdateStage(view?.stage || "", locale) : "";
   const pct = typeof view?.progress === "number" ? Math.max(0, Math.min(100, view.progress)) : null;
   const mb = (b?: number) => (Number(b || 0) / (1024 * 1024)).toFixed(1);
   const spd = view?.speedBps ? `${(view.speedBps / (1024 * 1024)).toFixed(1)} MB/s` : "";
   const lastResult = view?.lastResult || info?.lastResult;
+  const lastFailedMessage = lastResult?.state === "failed"
+    ? (lastResult.message ? localizeUpdateBackendError(lastResult.message, locale) : t("common.unknownError"))
+    : "";
+  const autoUpdateReasonText = info && !info.canAutoUpdate && info.updateAvailable
+    ? (localizeAutoUpdateReason(info.mode, info.autoUpdateReason, locale) || t("settings.noAutoUpdateFallback"))
+    : "";
   const digestUntrusted = Boolean(info?.updateAvailable && info.hasPackageAsset && info.assetDigestTrusted === false);
 
   return (
@@ -427,7 +441,7 @@ function UpdateCard() {
         {info?.sourceLabel ? (
           <>
             <span className="text-3">{t("settings.versionSource")}</span>
-            <span className="text-3">{info.sourceLabel}</span>
+            <span className="text-3">{localizeUpdateSourceLabel(info.sourceLabel, locale)}</span>
           </>
         ) : null}
       </div>
@@ -462,7 +476,7 @@ function UpdateCard() {
             <div style={{ height: "100%", width: `${pct !== null ? pct : 8}%`, background: "#38bdf8", transition: "width .25s" }} />
           </div>
           <div className="text-xs text-3 mt-1">
-            {pct !== null ? `${pct}% · ` : ""}{mb(view?.downloadedBytes)}{view?.totalBytes ? `/${mb(view.totalBytes)}` : ""} MB{spd ? ` · ${spd}` : ""}{view?.mirrorUsed ? ` · ${t("settings.mirrorUsedLabel", { source: view.mirrorUsed })}` : ""}
+            {pct !== null ? `${pct}% · ` : ""}{mb(view?.downloadedBytes)}{view?.totalBytes ? `/${mb(view.totalBytes)}` : ""} MB{spd ? ` · ${spd}` : ""}{view?.mirrorUsed ? ` · ${t("settings.mirrorUsedLabel", { source: localizeUpdateSourceName(view.mirrorUsed, locale) })}` : ""}
           </div>
         </div>
       ) : null}
@@ -470,7 +484,7 @@ function UpdateCard() {
       {lastResult && lastResult.state !== "installing" ? (
         <div className="mt-3 text-xs" style={{ color: lastResult.state === "failed" ? "#f87171" : "var(--text-3, #94a3b8)" }}>
           {lastResult.state === "failed"
-            ? t("settings.lastUpdateFailed", { message: lastResult.message || t("common.unknownError") })
+            ? t("settings.lastUpdateFailed", { message: lastFailedMessage })
             : lastResult.version ? t("settings.lastUpdateDoneVer", { version: lastResult.version }) : t("settings.lastUpdateDone")}
         </div>
       ) : null}
@@ -478,7 +492,7 @@ function UpdateCard() {
       {info && !info.canAutoUpdate && info.updateAvailable ? (
         <div className="glass-soft mt-3 p-3 text-xs flex items-start gap-2" style={{ borderRadius: 12 }}>
           <AlertTriangle size={14} className="shrink-0" style={{ marginTop: 2 }} />
-          <div>{info.autoUpdateReason || t("settings.noAutoUpdateFallback")}</div>
+          <div>{autoUpdateReasonText}</div>
         </div>
       ) : null}
 
