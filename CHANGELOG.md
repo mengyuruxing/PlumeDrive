@@ -4,12 +4,23 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### 版本号
+
+- 版本号统一升级到 **0.3.0**：根 / core / desktop / web `package.json`、`DEFAULT_VERSION`、MCP server version、Web 端回退版本（`ToolsPage` / `preview` / `store`）与 README / ROADMAP 构建产物示例和当前状态说明。
+
+### 新增：共享 HTTP 限流退避（Pacer）与过期直链自动换链
+
+- **共享 HTTP Pacer（`HttpClient`）**：按 scope（网盘 + 账号）共享最小请求间隔与惩罚冷却窗口，遇到 429/502/503/504 或网络抖动自动指数退避 + 抖动重试并尊重 `Retry-After`（设计参考 rclone `lib/pacer`，MIT，已记入 `NOTICE`）。
+- **下载直链过期自动换链**：下载探测或分片传输遇到 401/403 时，通过适配器回调单飞重新解析获取新链接（2 秒内并发分片共享结果，带重试次数上限），更新 URL 与防盗链头后从断点继续下载。
+
 ### 新增：国际网盘 Google Drive 与 OneDrive（公开分享，免登录）
 
 - **Google Drive（`gdrive`）**：识别 `drive.google.com/file/d/*`、`drive.google.com/drive/folders/*`、`drive.google.com/open?id=*` 与 `docs.google.com` 文档链接；解析文件夹页面内嵌 `_DRIVE_ivd` 数据列出文件/子目录/Google 文档；单文件用下载端点 HEAD 取真实文件名与大小（失败回退查看页面标题）；Google 文档/表格/幻灯片自动导出为 docx/xlsx/pptx；分享直链带官方 Referer。
 - **OneDrive（`onedrive`）**：识别 `1drv.ms` / `1drv.live.com` 短链与 `onedrive.live.com` / `onedrive.com` 链接；短链先跟随重定向还原完整分享地址，再按 Microsoft Graph 匿名 shares 接口读取根条目与子目录（支持 `@odata.nextLink` 分页）；下载优先使用条目上的 `@microsoft.graph.downloadUrl`，缺失时回退 Graph content 端点。
 - 两个国际网盘均为 `authMethods: ["none"]`（免登录公开分享），`ProviderMeta.capabilities` 明确声明只支持分享解析与下载，不支持转存/个人盘；界面新增品牌图标与预览元数据，账号弹窗对免登录网盘不再展示 Cookie 输入表单。
-- 新增 19 条单元测试（`packages/core/tests/intl-adapters.test.ts`）与 2 条下载套件端到端用例（Google Drive 文件夹/子目录/单文件 HEAD、OneDrive 短链/子目录/下载哈希校验），全部使用本机合成 mock。
+- 国际网盘离线单元测试集中在 `packages/core/tests/intl-adapters.test.ts`（含审查与复核回归用例，现共 27 条），下载套件含 Google Drive（文件夹/子目录/单文件 HEAD）与 OneDrive（短链/子目录/下载哈希校验）端到端用例，全部使用本机合成 mock。
 
 ### 新增：阿里云盘、天翼云盘（189）与通用直链适配器
 
@@ -36,18 +47,29 @@
 - **构建与测试流程**：新增 `pnpm build:bundle`；`pnpm test:downloads` 自动先打包内核再运行，干净检出可直接跑；`package.json` 增加 `engines.pnpm >= 10.26`；README / CONTRIBUTING 的 pnpm 版本与测试数量同步更新。
 - **pnpm 12 构建脚本审批配置失效**：`pnpm-workspace.yaml` 里的旧 `onlyBuiltDependencies` 列表在 pnpm 12 不再生效，`pnpm install` / `pnpm check` 的依赖校验会报 `ERR_PNPM_IGNORED_BUILDS`（electron-winstaller、esbuild）。已改为 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`，现在 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 都可直接运行，无需 `--config.verify-deps-before-run=false`。
 - **单文件内核与下载套件测到旧内核**：实测 esbuild 0.28.2 默认构建已会把 `import("./quark.js")` 等适配器内联进单文件，`packages: "bundle"` 仅作为显式保险保留（避免后续 esbuild 配置改动导致适配器丢失）；此前源码修复「测不出来」的真正原因是 `scripts/test-downloads-suite.cjs` 优先使用了 `release/` 里的旧便携包快照。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
+- **便携打包 tar 命令解析与 ZIP 魔数校验**：Windows 下 `scripts/build-portable.mjs` 优先使用系统自带 `System32/tar.exe`（bsdtar），避免 PATH 中 Git `usr/bin/tar.exe`（GNU tar）把 `D:` 盘符当远程主机报错（`Cannot connect to D: resolve failed`）或把未压缩 tar 冒充 `.zip`；压缩步骤改用输出目录内的相对文件名并设置 `cwd`，打包完成后校验 ZIP `PK\x03\x04` 文件头。
 
 ### 可测试性
 
 - 新增 `setHttpContext` / `probeWithHttpContext`（`packages/core/src/http.ts`）：测试可以注入 fetch 实现，把公网网盘 API 映射到本机 mock，使「解析分享」这类需要请求网盘的流程可以离线、可断言地跑通。生产环境未注入时行为与原先完全一致。
 
+### 依赖升级
+
+- **运行时依赖**：`zod` `^3.25.76` → `^4.6.6`（含 zod 4 兼容适配）；`undici` `^7.16.0` → `^8.14.1`（最低 Node 版本要求相应提升至 `>=22.19.0`）。
+- **构建与开发依赖**：`typescript` `^5.9.0` → `^7.1.2`（desktop `tsconfig` 模块解析迁移到 `Node16`）；`@types/node` `^24.0.0` → `^26.6.12`；`pe-library` `0.4.1` → `2.0.3`、`resedit` `1.7.2` → `3.1.1`（`tools/patch-exe-icon.mjs` 改为 ESM 导入适配新版接口）。
+- **传递依赖安全覆盖**：`pnpm-workspace.yaml` 增加 `overrides`：`tar`（`<8.0.2`）→ `8.2.1`、`semver`（`>=7.0.0 <7.8.6`）→ `7.8.6`、`minimatch`（`>=7.0.0 <11.0.8`）→ `11.0.27`，并配置 `minimumReleaseAgeExclude`。
+- **Dependabot 与引擎声明**：新增 `.github/dependabot.yml`（npm 生态每周检查，只从根目录 `/` 更新唯一 pnpm 锁文件，避免 `packages/*` 子目录重复开 PR）；根 `package.json` `engines` 声明 `node >=22.19.0`、`pnpm >=10.26.0`。
+
 ### 验证记录
 
-- `pnpm --filter @plumedrive/core typecheck`、`pnpm --filter @plumedrive/web typecheck`、`pnpm --filter @plumedrive/desktop typecheck` 通过。
-- `pnpm --filter @plumedrive/core test` 115/115（含上游限流退避/过期换链新增用例与最终复核回归：URL 内部中文标点保留、外侧说明清理与多 URL 拆分、GDrive 空文件夹 zip 边界与查看页文件识别、天翼下载 Cookie 域名限制、跨网盘账号不外发 Cookie 等）。
-- `pnpm test:downloads` 33/33（新增不存在的 `accountId` 返回 `ACCOUNT_NOT_FOUND` 用例；保留此前默认 `allowPrivateDirect=false` 拒绝内网/IPv4-mapped、跨网盘账号拒绝等用例）。
-- `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 无需额外参数直接通过。
-- 全部测试数据为合成 mock，未使用任何真实账号、Cookie、Token 或用户数据。
+- 环境：Windows 11 x64（10.0.26100）、Node.js v24.22.3、pnpm 12.8.1；`pnpm install --frozen-lockfile`、`pnpm check`（core / web / desktop typecheck + 核心单测 **115/115**）、`pnpm test:downloads`（**33/33**）均无需额外参数直接通过（单测覆盖限流退避/过期换链、URL 内部中文标点保留与外侧说明清理、GDrive 空文件夹 zip 边界、天翼下载 Cookie 域名限制、跨网盘账号隔离等）。
+- 便携包构建与哈希：使用隔离输出 `node scripts/build-portable.mjs --out release/v0.3.0`（不覆盖 `release/PlumeDrive` 现有安装）生成 `PlumeDrive-0.3.0-Windows-x64-Portable.zip`（159,600,293 字节，约 152.21 MiB），同目录 `SHA256SUMS.txt` 记录 SHA-256 `e8030bc88d4c305c3892fe87e1cdaaa3199c71d5cec1433788ef270d788576b9`，经 `sha256sum -c`、`certutil -hashfile` 与 PowerShell `Get-FileHash` 三方核对一致。
+- 包内版本号与核心 bundle（对 ZIP 用更新器自带 `extractZip` 纯 Node 解压后的副本实测，验证更新器可正常解包）：
+  - `resources/app/package.json` `version` 为 `0.3.0`；`PlumeDrive.exe` PE `FileVersion` / `ProductVersion` 均为 `0.3.0`（原始版本 `0.3.0.0`）；`resources/core-dist/index.js`（3,775,036 字节）与本次源码 `dist-bundle/index.js` 的 SHA-256 完全一致；`core-dist` 与 `web-dist` 中均无残留 `0.2.2` 版本字符串。
+  - 包内 bundle 不传 `appVersion` 直接启动 `startPlumeServer`（验证 `DEFAULT_VERSION` 回退）：`/health` 与 `/api/overview` 均为 `0.3.0`，17 个 provider 全部加载（含 `aliyun` / `aligo` / `gdrive` / `onedrive` / `direct`），4 类新网盘链接离线识别正确；MCP `initialize` 返回 `serverInfo.version = "0.3.0"`、`tools/list` 返回 14 个工具；`scripts/smoke-api.mjs` 通过。
+  - 从解压后的 ZIP 直接启动 `PlumeDrive.exe --plume-user-data-dir=<临时目录>`（不触碰真实账号库）：`/health` 与 `/api/overview` 均为 `0.3.0`，更新器 `mode = "portable"`、`currentVersion = "0.3.0"`，MCP `serverInfo.version = "0.3.0"`，`smoke-api.mjs` 通过。
+  - 设置 `PLUME_CORE_BUNDLE` 指向解压包内的 `resources/core-dist/index.js`（不重新打包内核）运行下载套件：**33/33 通过**。
+- 未覆盖 / 边界：新网盘测试全部使用本机合成 mock，未使用任何真实账号、Cookie、Token 或公网分享链接做真机联调；天翼「成功响应不带 `res_code`」与 GDrive 个别空文件夹边界真机行为仍标注「待真机确认」；未验证 Windows 10、其他机器、macOS/Linux、ARM64；公网 v0.2.2 → v0.3.0 真实一键更新需待 v0.3.0 发布到 GitHub Release 后再实测。
 
 ## [0.2.2] - 2026-12-26
 

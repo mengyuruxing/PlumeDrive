@@ -116,7 +116,20 @@ console.log("[Portable] exe 图标资源已更新：", JSON.stringify(iconInfo))
 console.log("[Portable] 3/4 压缩便携 ZIP 包…");
 const zipPath = path.join(outRoot, `PlumeDrive-${version}-Windows-x64-Portable.zip`);
 try { fs.unlinkSync(zipPath); } catch { /* ignore */ }
-execFileSync("tar.exe", ["-a", "-cf", zipPath, "-C", outRoot, "PlumeDrive"], { stdio: "inherit" });
+// Windows 优先使用系统自带 bsdtar（支持 -a 生成真正的 ZIP 且正确处理盘符路径）；
+// 避免 PATH 中 Git usr/bin/tar.exe（GNU tar）抢先：GNU tar 会把 D: 当远程主机报错，且 -a 对 .zip 只产出未压缩 tar。
+const systemTar = process.platform === "win32"
+  ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
+  : "tar.exe";
+const tarBin = systemTar !== "tar.exe" && fs.existsSync(systemTar) ? systemTar : "tar.exe";
+execFileSync(tarBin, ["-a", "-cf", path.basename(zipPath), "PlumeDrive"], { stdio: "inherit", cwd: outRoot });
+
+const fd = fs.openSync(zipPath, "r");
+const magic = Buffer.alloc(4);
+try { fs.readSync(fd, magic, 0, 4, 0); } finally { fs.closeSync(fd); }
+if (magic[0] !== 0x50 || magic[1] !== 0x4b || magic[2] !== 0x03 || magic[3] !== 0x04) {
+  throw new Error(`便携包不是有效的 ZIP 文件（缺少 PK\\x03\\x04 文件头）：${zipPath}`);
+}
 
 const mb = (fs.statSync(zipPath).size / 1024 / 1024).toFixed(1);
 console.log(`[Portable] 完成：${path.join(stagingNamed, "PlumeDrive.exe")}`);
