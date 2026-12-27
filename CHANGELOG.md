@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+### 版本号
+
+- 版本号统一升级到 **0.3.1**：根 / core / desktop / web `package.json`、`DEFAULT_VERSION`、MCP server version、Web 端回退版本（`ToolsPage` / `preview` / `store`）与 README / ROADMAP 构建产物示例、当前状态及测试数量说明。
+
+### 修复：一键更新下载进度与慢网超时对齐
+
+- **修复下载全程进度卡在「正在连接…」0% 的问题**（v0.3.0 发布后真实 v0.2.2 → v0.3.0 公网一键更新 E2E 发现并已定位根因）：`downloadStreamFromUrl` 内部负责节流（300ms）并调用 `onProgress` 上报已下载字节、百分比、速度与 `stage` 文案的 `flushProgress()` 此前只在读取循环结束后调用了一次，导致整个流式下载期间 `progress` / `downloadedBytes` / `speedBps` / `stage` / `mirrorUsed` 都不更新，界面像卡在连接阶段。现已在 `while (true)` 读取循环内每收到数据块调用 `flushProgress()`（保留原 300ms 节流不变，循环结束后仍强制 `flushProgress(true)` 收尾到最终字节数与 100%）。
+- **慢网 `apply` 前后端超时对齐（保持现有同步 API 契约不变）**：
+  - 新增跨所有候选下载源共享的总下载预算 `APPLY_DOWNLOAD_TOTAL_BUDGET_MS`（默认 **45 分钟**）：流式下载单源总时长取「原有单源上限」与「剩余总预算」的较小值，PowerShell `Invoke-WebRequest` 兜底的外部进程超时与 `-TimeoutSec` 也同步按剩余预算收敛；预算耗尽后不再开启后续下载源，按原有错误格式返回失败，`Updater.apply` 的同步返回/抛错语义、`POST /api/update/apply` 的请求与响应结构完全不变。
+  - 新增导出的后端最坏时长参考常量 `APPLY_MAX_BACKEND_DURATION_MS`（**55 分钟** = 45 分钟总下载预算 + 元数据解析/解压/拉起替换脚本余量）。
+  - 前端 `api.ts` 新增 `UPDATE_APPLY_TIMEOUT_MS`（**60 分钟** = 后端 55 分钟上限 + 5 分钟余量）替代原先固定的 20 分钟 `updateApply` 超时，消除「极端慢网前端先报超时把按钮恢复可点、而后端仍在后台继续下载并最终重启」的错位。
+- **回归测试**：新增 2 条离线合成流单元测试（`updater.test.ts` 现共 24 条）：① 10 块 × 64KB、每块间隔 120ms 的慢速分块流，断言进度回调在下载未收完时已多次触发（修复前只有结束时的 1 次回调，去掉循环内 `flushProgress()` 已实测可稳定复现该测试失败）、字节数与百分比单调递增、最终到 100% 且 SHA-256 一致；② 跨源总下载预算超时中止当前流、不再调用后续候选源并清理 `.part` 临时文件，同时断言前后端预算常量数值对齐。
+
+### 验证记录
+
+- 环境：Windows 11 x64（10.0.26100）、Node.js v24.22.3、pnpm 12.8.1；`pnpm install --frozen-lockfile`（锁文件无改动）、`pnpm check`（core / web / desktop typecheck + 核心单测 **117/117**）、`pnpm test:downloads`（**33/33**）与 `pnpm build`（web 构建 + `dist-bundle` 打包 + desktop `tsc`）均退出码 0 通过，无需 `--config.verify-deps-before-run=false`。
+- 便携包（隔离输出 `node scripts/build-portable.mjs --out release/v0.3.1`，不覆盖 `release/PlumeDrive` 现有安装）产出 `PlumeDrive-0.3.1-Windows-x64-Portable.zip`（159,600,734 字节，约 152.21 MiB），同目录 `SHA256SUMS.txt` 记录 SHA-256 `404121040ce7d4d96d11a05c1819c6d082d7e6faa026880dc4a26b56d4288323`，`sha256sum -c`、`certutil -hashfile` 与 `Get-FileHash` 核对一致。
+- 包内验证（对 ZIP 用更新器自带 `extractZip` 解压后的副本实测）：`resources/app/package.json` `version` 为 `0.3.1`；`PlumeDrive.exe` PE `FileVersion` / `ProductVersion` 均为 `0.3.1`（原始 `0.3.1.0`）；ZIP 内、staging 与源码 `dist-bundle` 的 `core-dist/index.js` 三者 SHA-256 完全一致（`9c2d0fa1…`）；包内 bundle 导出 `DEFAULT_VERSION = "0.3.1"`、`APPLY_DOWNLOAD_TOTAL_BUDGET_MS = 2700000`、`APPLY_MAX_BACKEND_DURATION_MS = 3300000`；前端产物含 4 处 `0.3.1`、0 处 `0.3.0`。
+- 包内 bundle 运行验证：不传 `appVersion` 启动 `startPlumeServer` 时 `/health` 与 `/api/overview` 均为 `0.3.1`、17 个 provider 全部加载、MCP `serverInfo.version = "0.3.1"`（14 个工具）、`scripts/smoke-api.mjs` 通过；从解压后的 ZIP 以隔离 `--plume-user-data-dir` 启动真实 `PlumeDrive.exe`，`/health` 与 `/api/overview` 均为 `0.3.1`、更新器 `mode = "portable"` / `currentVersion = "0.3.1"`、`smoke-api` 通过；用该包内 bundle（不重新打包）运行下载套件 **33/33 通过**。测试结束后临时进程与临时解压目录已全部清理。
+- 未覆盖 / 边界：45 分钟真实时长预算边界通过缩短预算（350ms）的离线单测验证，未在真实公网做 45 分钟慢速挂起实测；v0.3.0 → v0.3.1 公网一键更新与真实界面进度条渲染需在 v0.3.1 发布到 GitHub Release 后实测（本次按任务要求不 push、不打 tag、不建 Release）。
+
 ## [0.3.0] - 2026-12-27
 
 ### 版本号

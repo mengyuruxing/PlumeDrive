@@ -6,6 +6,8 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { startPlumeServer } from "../src/server.js";
 import {
+  APPLY_DOWNLOAD_TOTAL_BUDGET_MS,
+  APPLY_MAX_BACKEND_DURATION_MS,
   DEFAULT_MIRRORS,
   Updater,
   assertDownloadUrlAllowed,
@@ -618,6 +620,135 @@ describe("updater 镜像偏好与 URL 白名单（离线）", () => {
     expect(slow.mirrorUsed).toBe("ghproxy.net");
     expect(slow.attempts).toBe(2);
   });
+});
+
+describe("更新下载进度实时上报与慢网总预算（离线合成流）", () => {
+  const assetUrl = "https://github.com/mengyuruxing/PlumeDrive/releases/download/v0.3.1/PlumeDrive-0.3.1-Windows-x64-Portable.zip";
+
+  it("downloadVerifiedAsset：分块慢速流式下载时进度回调在下载途中多次更新、单调递增并最终到达 100%", async () => {
+    // 10 个 64KB 块、每块间隔 120ms（全程约 1.2s），300ms 节流应产生多次中途进度事件
+    const chunkCount = 10;
+    const chunkBytes = 64 * 1024;
+    const full = Buffer.concat(Array.from({ length: chunkCount }, (_, i) => Buffer.alloc(chunkBytes, (i * 17 + 5) & 0xff)));
+    const expected = sha256Buffer(full);
+    const asset: GitHubAsset = { name: "PlumeDrive-0.3.1-Windows-x64-Portable.zip", size: full.length, browser_download_url: assetUrl };
+    const tmp = makeTemp("plume-dl-progress-");
+    const dest = path.join(tmp, "progress.zip");
+
+    const probeImpl = async (cand: { label?: string }) => ({ ...cand, ok: true, latencyMs: 5, probedTotal: full.length });
+    let pullCount = 0;
+    const fetchImpl = (async (url: string) => {
+      expect(String(url)).toBe(assetUrl);
+      let offset = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (offset >= full.length) { controller.close(); return; }
+          await new Promise((r) => setTimeout(r, 120));
+          pullCount++;
+          const next = full.subarray(offset, Math.min(full.length, offset + chunkBytes));
+          offset += next.length;
+          controller.enqueue(new Uint8Array(next));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "content-length": String(full.length) } });
+    }) as unknown as typeof fetch;
+
+    const stages: string[] = [];
+    const details: Array<{ downloadedBytes: number; totalBytes: number; speedBps: number; percent: number | null; mirrorHost: string; stage: string }> = [];
+    const result = await downloadVerifiedAsset(asset, dest, {
+      sha256: expected,
+      mirrorPref: "auto",
+      fetchImpl,
+      probeImpl,
+      probeTimeoutMs: 500,
+      onProgress: (s) => stages.push(s),
+      onDetail: (d) => details.push(d),
+    });
+
+    expect(result.verified).toBe(true);
+    expect(result.sha256).toBe(expected);
+    expect(pullCount).toBe(chunkCount);
+    expect(fs.readFileSync(dest).equals(full)).toBe(true);
+    expect(fs.existsSync(`${dest}.part`)).toBe(false);
+
+    // 修复前只会在下载结束后回调一次（下载未收完时回调数为 0）；现在必须在下载途中多次触发
+    expect(details.length).toBeGreaterThanOrEqual(4);
+    const midEvents = details.filter((ev) => ev.downloadedBytes < full.length);
+    expect(midEvents.length).toBeGreaterThanOrEqual(3);
+    // 首次进度回调就发生在下载完成之前（已收到部分字节但远未收完）
+    expect(details[0].downloadedBytes).toBeGreaterThan(0);
+    expect(details[0].downloadedBytes).toBeLessThan(full.length);
+    expect(midEvents[0].downloadedBytes).toBeGreaterThan(0);
+    expect(midEvents[0].percent).not.toBeNull();
+    expect(midEvents[0].percent!).toBeGreaterThan(0);
+    expect(midEvents[0].percent!).toBeLessThan(100);
+    for (const ev of midEvents) {
+      expect(ev.percent!).toBeLessThan(100);
+      expect(ev.stage).toContain("已下载");
+    }
+    for (let i = 1; i < details.length; i++) {
+      expect(details[i].downloadedBytes).toBeGreaterThanOrEqual(details[i - 1].downloadedBytes);
+      expect(details[i].percent!).toBeGreaterThanOrEqual(details[i - 1].percent!);
+    }
+    const last = details[details.length - 1];
+    expect(last.downloadedBytes).toBe(full.length);
+    expect(last.percent).toBe(100);
+    // 面向 UI 的 stage 文案在下载途中也多次更新为「已下载…」
+    expect(stages.filter((s) => s.includes("已下载")).length).toBeGreaterThanOrEqual(4);
+    expect(stages[stages.length - 1]).toContain("SHA-256 校验通过");
+  }, 20000);
+
+  it("downloadVerifiedAsset：跨源总下载预算超时会中止当前源且不再尝试后续源，并清理临时文件", async () => {
+    const goodBuf = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(4096, 1)]);
+    const expected = sha256Buffer(goodBuf);
+    const asset: GitHubAsset = { name: "PlumeDrive-0.3.1-Windows-x64-Portable.zip", size: goodBuf.length, browser_download_url: assetUrl };
+    const tmp = makeTemp("plume-dl-budget-");
+    const dest = path.join(tmp, "budget.zip");
+    expect(APPLY_DOWNLOAD_TOTAL_BUDGET_MS).toBe(45 * 60 * 1000);
+    expect(APPLY_MAX_BACKEND_DURATION_MS).toBe(55 * 60 * 1000);
+    expect(APPLY_MAX_BACKEND_DURATION_MS).toBeGreaterThan(APPLY_DOWNLOAD_TOTAL_BUDGET_MS);
+
+    const probeImpl = async (cand: { label?: string; url?: string }) => {
+      const u = String(cand.url || "");
+      return { ...cand, ok: true, latencyMs: u.includes("gh-proxy.com") ? 5 : u.includes("ghproxy.net") ? 20 : 100, probedTotal: goodBuf.length };
+    };
+    let nonFirstSourceCalls = 0;
+    const fetchImpl = (async (url: string) => {
+      if (!String(url).includes("gh-proxy.com")) {
+        nonFirstSourceCalls++;
+        return new Response(goodBuf, { status: 200 });
+      }
+      // 永不结束的细流：能持续收到小块，只有「总下载预算」计时器能结束它
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          while (!cancelled) {
+            await new Promise((r) => setTimeout(r, 80));
+            if (cancelled) return;
+            controller.enqueue(new Uint8Array(256));
+          }
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(stream, { status: 200, headers: { "content-length": String(goodBuf.length) } });
+    }) as unknown as typeof fetch;
+
+    const t0 = Date.now();
+    await expect(downloadVerifiedAsset(asset, dest, {
+      sha256: expected,
+      mirrorPref: "auto",
+      fetchImpl,
+      probeImpl,
+      probeTimeoutMs: 500,
+      minSpeedBps: 0,
+      stallMs: 60_000,
+      totalBudgetMs: 350,
+    })).rejects.toThrow(/所有下载源均失败/);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(nonFirstSourceCalls).toBe(0);
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.part`)).toBe(false);
+  }, 15000);
 });
 
 describe("Updater 状态修复与后台结果（离线）", () => {
