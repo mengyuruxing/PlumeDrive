@@ -1,10 +1,8 @@
 // Embed the PlumeDrive 羽锋 icon into PlumeDrive.exe and set version strings, fully offline (resedit-js).
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const ResEdit = require("resedit");
-const PE = require("pe-library");
+import * as ResEdit from "resedit";
+import * as PE from "pe-library";
 
 function normalizeVersion(version) {
   const parts = String(version || "").trim().replace(/^v/i, "").split(/[.+-]/).map((x) => parseInt(x, 10));

@@ -51,7 +51,7 @@ AI 可调用工具（自动带 `plumedrive_` 前缀）：
 
 ## 快速开始（源码开发）
 
-环境要求：Node.js ≥ 22.14（推荐 24），pnpm ≥ 10.26（推荐 12，仓库已在 `engines.pnpm` 声明 `>=10.26.0` 并配置 `allowBuilds`）。
+环境要求：Node.js ≥ 22.19（推荐 24），pnpm ≥ 10.26（推荐 12，仓库已在 `engines.pnpm` 声明 `>=10.26.0` 并配置 `allowBuilds`）。
 
 ```bash
 pnpm install
