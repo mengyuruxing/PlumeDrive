@@ -381,6 +381,89 @@ describe("Google Drive 适配器（mock 契约）", () => {
     expect(parsed.files).toEqual([]);
     expect(parsed.title).toBe("真空白文件夹");
   });
+
+  it("open?id= 空文件夹 + 下载端点返回 zip：不误判成单文件，保留空文件夹并给出提示（最终复核 3.2）", async () => {
+    const emptyFolderHtml = driveFolderHtml("真空白文件夹", []);
+    // 场景 A：未提供查看页（或查看页不可用）→ 无法确认真机行为时保守保留文件夹语义
+    const noView = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyFolderHtml } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FOLDER_ID}`)
+          ? {
+              headers: {
+                "content-type": "application/zip",
+                "content-length": "12345",
+                "content-disposition": "attachment; filename=\"真空白文件夹.zip\"",
+              },
+            }
+          : undefined,
+    ]);
+    const parsedA = await new GoogleDriveAdapter().parseShare(ctxOf(noView.http), `https://drive.google.com/open?id=${GDRIVE_FOLDER_ID}`);
+    expect(parsedA.context.raw.kind).toBe("folder");
+    expect(parsedA.files).toEqual([]);
+    expect(parsedA.title).toBe("真空白文件夹");
+    expect(parsedA.warnings?.[0]).toMatch(/zip|空文件夹/);
+
+    // 场景 B：查看页也明确是文件夹页（含 _DRIVE_ivd）→ 仍然是空文件夹
+    const folderView = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyFolderHtml } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FOLDER_ID}`)
+          ? {
+              headers: {
+                "content-type": "application/zip",
+                "content-length": "12345",
+                "content-disposition": "attachment; filename=\"真空白文件夹.zip\"",
+              },
+            }
+          : undefined,
+      ({ url }: RecordedCall) => (url.includes(`/file/d/${GDRIVE_FOLDER_ID}/view`) ? { text: emptyFolderHtml } : undefined),
+    ]);
+    const parsedB = await new GoogleDriveAdapter().parseShare(ctxOf(folderView.http), `https://drive.google.com/open?id=${GDRIVE_FOLDER_ID}`);
+    expect(parsedB.context.raw.kind).toBe("folder");
+    expect(parsedB.files).toEqual([]);
+
+    // 场景 C：查看页明确是文件页（有标题、无文件夹标记）→ 真实 .zip 文件仍可识别为单文件
+    const zipView = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyFolderHtml } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FOLDER_ID}`)
+          ? {
+              headers: {
+                "content-type": "application/zip",
+                "content-length": "12345",
+                "content-disposition": "attachment; filename=\"archive.zip\"",
+              },
+            }
+          : undefined,
+      ({ url }: RecordedCall) =>
+        url.includes(`/file/d/${GDRIVE_FOLDER_ID}/view`)
+          ? { text: `<html><head><title>archive.zip - Google Drive</title></head><body>ok</body></html>` }
+          : undefined,
+    ]);
+    const parsedC = await new GoogleDriveAdapter().parseShare(ctxOf(zipView.http), `https://drive.google.com/open?id=${GDRIVE_FOLDER_ID}`);
+    expect(parsedC.context.raw.kind).toBe("file");
+    expect(parsedC.files[0]).toMatchObject({ name: "archive.zip", size: 12345, isDir: false });
+  });
+
+  it("open?id= 文件在文件夹页返回空数组且 HEAD 不可用：用查看页标题识别为单文件，而不是静默空文件夹", async () => {
+    const emptyFolderHtml = driveFolderHtml("空的页面标题", []);
+    const { http } = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyFolderHtml } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FILE_ID}`)
+          ? { headers: { "content-type": "text/html; charset=utf-8", "content-length": "1024" } }
+          : undefined,
+      ({ url }: RecordedCall) =>
+        url.includes(`/file/d/${GDRIVE_FILE_ID}/view`)
+          ? { text: "<html><head><title>真实文件.txt - Google Drive</title></head><body>ok</body></html>" }
+          : undefined,
+    ]);
+    const parsed = await new GoogleDriveAdapter().parseShare(ctxOf(http), `https://drive.google.com/open?id=${GDRIVE_FILE_ID}`);
+    expect(parsed.context.raw.kind).toBe("file");
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.files[0]).toMatchObject({ name: "真实文件.txt", isDir: false });
+  });
 });
 
 // ─────────────────────────── OneDrive ───────────────────────────

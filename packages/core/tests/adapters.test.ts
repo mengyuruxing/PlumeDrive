@@ -832,6 +832,30 @@ describe("天翼云盘修复回归（登录态校验 / 取直链字段 / 分享 
     expect(links[0].url).toBe("https://dl.example.com/share-direct");
   });
 
+  it("下载地址的 Cookie 只发给 189.cn 自有域名；跨网盘账号不会外发 Cookie", async () => {
+    const { http } = makeHttp(successRoutes());
+    const ad = new Telecom189Adapter();
+    const parsed = await ad.parseShare(ctxOf(http, acc), "https://cloud.189.cn/web/share?code=Ab12Cd34", "xy78");
+    const file = parsed.files.find((f) => !f.isDir)!;
+    const withDownloadUrl = (url: string) => [{ ...file, meta: { ...(file.meta || {}), downloadUrl: url } }];
+
+    const [cdn] = await ad.getShareDownloadLinks(ctxOf(http, acc), { ...parsed.context }, withDownloadUrl("https://cdn.example.com/share.bin"));
+    expect(cdn.url).toBe("https://cdn.example.com/share.bin");
+    expect(cdn.headers?.Cookie).toBeUndefined();
+
+    const [own] = await ad.getShareDownloadLinks(ctxOf(http, acc), { ...parsed.context }, withDownloadUrl("https://cloud.189.cn/download/share.bin"));
+    expect(own.headers?.Cookie).toContain("COOKIE_LOGIN_USER");
+
+    const quarkAcc = account("quark", { cookie: "{{SECRET_6v6m6z6q}}" });
+    const [otherProvider] = await ad.getShareDownloadLinks(
+      ctxOf(http, quarkAcc),
+      { ...parsed.context },
+      withDownloadUrl("https://cloud.189.cn/download/share.bin"),
+    );
+    expect(otherProvider.headers?.Cookie).toBeUndefined();
+
+  });
+
   it("个人盘目录接口 HTTP 400 / 缺少 res_code 时报错", async () => {
     const ad = new Telecom189Adapter();
     const http400 = makeHttp([({ url }: RecordedCall) => (/listFiles\.action/.test(url) ? { status: 400, json: { errorCode: "x", errorMsg: "bad" } } : undefined)]);
@@ -1113,5 +1137,34 @@ describe("链接误判与 URL 边界回归（主机边界 / 中文路径 / http 
     // detectLinks 与 stripToShareUrl 对同一文本给出一致的干净地址
     const [d] = detectLinks("https://example.com/a.zip，请下载");
     expect(d.url).toBe("https://example.com/a.zip");
+  });
+
+  it("URL 路径/查询串内部的中文标点不会被截断（最终复核 3.1 回归）", () => {
+    const keep: Array<[string, string]> = [
+      ["https://example.com/报告，2026.pdf", "https://example.com/报告，2026.pdf"],
+      ["https://example.com/文件（终版）.zip", "https://example.com/文件（终版）.zip"],
+      ["https://example.com/下载?a=你好，世界", "https://example.com/下载?a=你好，世界"],
+      ["https://example.com/报告（终版），最终版.zip?x=甲，乙", "https://example.com/报告（终版），最终版.zip?x=甲，乙"],
+      ["https://example.com/下载说明.zip", "https://example.com/下载说明.zip"],
+    ];
+    for (const [input, expected] of keep) {
+      const [link] = detectLinks(input);
+      expect(link.url).toBe(expected);
+      expect(stripToShareUrl(input)).toBe(expected);
+      // 裸 URL 直接走解析接口时也保持一致
+      expect(stripToShareUrl(`看这个 ${input} 谢谢`)).toBe(expected);
+    }
+
+    // 外侧说明文本仍然要清理干净，且不影响 URL 内部的中文标点
+    const explained = stripToShareUrl("https://example.com/文件（终版）.zip，请下载");
+    expect(explained).toBe("https://example.com/文件（终版）.zip");
+    expect(stripToShareUrl("https://example.com/报告，2026.pdf。谢谢")).toBe("https://example.com/报告，2026.pdf");
+
+    // 中文标点连接的两条 URL 仍然拆成两条，而不是合成一条
+    const pair = detectLinks("https://example.com/文件（终版）.zip，https://example.com/报告，2026.pdf");
+    expect(pair.map((x) => x.url)).toEqual([
+      "https://example.com/文件（终版）.zip",
+      "https://example.com/报告，2026.pdf",
+    ]);
   });
 });

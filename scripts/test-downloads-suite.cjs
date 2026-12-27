@@ -925,6 +925,17 @@ async function main() {
       return { code: res.data.error.code };
     });
 
+    await run("不存在的 accountId 不再静默按匿名解析：返回 ACCOUNT_NOT_FOUND", async () => {
+      const res = await api(base, "POST", "/api/share/parse", {
+        text: "https://pan.quark.cn/s/abc123456", accountId: "deleted-account-id",
+      });
+      if (res.ok) throw new Error("不存在的账号竟然解析成功");
+      if (res.data?.error?.code !== "ACCOUNT_NOT_FOUND") {
+        throw new Error(`错误码不符: ${JSON.stringify(res.data).slice(0, 200)}`);
+      }
+      return { code: res.data.error.code };
+    });
+
     await run("阿里云盘转存：把分享内容保存到自己网盘（mock copy 接口）", async () => {
       const parsed = await api(base, "POST", "/api/share/parse", { text: `https://www.alipan.com/s/${ALI_SHARE.shareId} 提取码:${ALI_SHARE.passcode}` });
       const file = parsed.data.files.find((f) => !f.isDir);
