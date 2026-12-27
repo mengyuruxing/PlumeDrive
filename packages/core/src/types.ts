@@ -10,11 +10,14 @@ export type ProviderId =
   | "pan123"
   | "pan115"
   | "baidu"
+  | "aliyun"
+  | "aligo"
   | "xunlei"
   | "c139"
   | "lanzou"
   | "ilanzou"
   | "guangya"
+  | "direct"
   | "openlist"
   | "webdav";
 

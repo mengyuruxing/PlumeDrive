@@ -27,6 +27,11 @@ const RULES: ProviderRule[] = [
   { provider: "xunlei", regex: /pan\.xunlei\.com\/s\/([A-Za-z0-9_-]+)/i, hint: "迅雷网盘" },
   // 百度：pan.baidu.com/s/1xxxx / yun.baidu.com/s/1xxxx / pan.baidu.com/share/init?surl=xxx
   { provider: "baidu", regex: /(?:pan|yun)\.baidu\.com\/(?:s\/(1[A-Za-z0-9_-]+)|share\/init\?surl=([A-Za-z0-9_-]+))/i, hint: "百度网盘" },
+  // 阿里云盘：aliyundrive.com/s/xxx / alipan.com/s/xxx（老域名与 2023 后新域名共用 share_id）
+  { provider: "aliyun", regex: /(?:^|[/.])(?:aliyundrive|alipan)\.(?:com|cn)\/s\/([A-Za-z0-9_-]+)/i, hint: "阿里云盘" },
+  // 天翼云盘：cloud.189.cn/web/share?code=xxx / cloud.189.cn/t/xxxx（短链需额外请求解析）
+  { provider: "aligo", regex: /cloud\.189\.cn\/web\/share\?(?:[^#\s]*&)?code=([A-Za-z0-9_-]+)/i, hint: "天翼云盘" },
+  { provider: "aligo", regex: /cloud\.189\.cn\/t\/([A-Za-z0-9_-]+)/i, hint: "天翼云盘" },
   // 139 和彩云：yun.139.com/shareweb/#/w/i/<id> 或 /shareweb/.../w/i/<id>
   { provider: "c139", regex: /yun\.139\.com\/shareweb\/.*?\/w\/i\/([A-Za-z0-9_-]+)/i, hint: "中国移动云盘（和彩云）" },
   // 123 云盘：www.123pan.com / 123865 / 123912 / 123684 / 123pan.cn / share.123pan.cn/123pan/<key> / api/srr?sk=<key>
@@ -48,6 +53,12 @@ const PWD_NON_LANZOU = /[?&](?:pwd|password|passcode)=([A-Za-z0-9]{2,8})/i;
 const PWD_LANZOU = /[?&](?:pwd|pass|passcode|password)=([A-Za-z0-9]{2,8})/i;
 const PWD_PAN115 = /[?&]password=([A-Za-z0-9]{2,8})/i;
 
+/**
+ * 阿里云盘分享常带 code= 参数（https://alipan.com/s/xxx?code=abcd）。只用 aliyun 单独匹配，
+ * 不把它并入通用参数表：天翼云盘 web/share?code=xxx 的 code 就是分享主键本身，混进来会被误当提取码。
+ */
+const PWD_ALIYUN = /[?&](?:code|pwd|password|passcode)=([A-Za-z0-9]{2,8})(?![A-Za-z0-9])/i;
+
 const MAGNET_RE = /^magnet:\?xt=urn:/i;
 const ED2K_RE = /^ed2k:\/\//i;
 const VIDEO_EXT_RE = /\.(?:mp4|m3u8|flv|mkv|webm|mov|avi|ts)(?:$|[?#])/i;
@@ -67,6 +78,10 @@ function pwdFromUrl(url: string, provider?: DetectedProvider): string | undefine
   }
   if (provider === "pan115") {
     const m = PWD_PAN115.exec(url);
+    if (m) return m[1];
+  }
+  if (provider === "aliyun") {
+    const m = PWD_ALIYUN.exec(url);
     if (m) return m[1];
   }
   const m = PWD_NON_LANZOU.exec(url);
@@ -160,7 +175,7 @@ function parseSingleToken(rawToken: string, fullText: string, isFirstUrl: boolea
 
   let candidate = cleaned;
   if (!/^https?:\/\//i.test(candidate)) {
-    if (/^(?:pan|yun|drive|www|115|123)\.[a-z0-9-]+\.[a-z]{2,}/i.test(candidate)) {
+    if (/^(?:pan|yun|drive|www|115|123|cloud|alipan|aliyundrive)\.[a-z0-9-]+\.[a-z]{2,}/i.test(candidate)) {
       candidate = "https://" + candidate;
     } else {
       return null;
@@ -178,12 +193,21 @@ function parseSingleToken(rawToken: string, fullText: string, isFirstUrl: boolea
   const normalizedUrl = normalizeHttpUrl(candidate);
   // 用于匹配的平台 URL 去掉 hash 后的部分仍按原 URL 匹配（139 的 id 就在 hash 里）
   const probe = normalizedUrl;
+  // 平台规则 regex 匹配到 URL 全串（含 query），规则里的 .* 可能跨过 ? 吞掉参数；
+  // 识别码与提取码一律只从路径部分取，保证「?code= / ?pwd=」始终被当作提取码而不是分享主键。
+  const probePath = (() => {
+    try {
+      return new URL(normalizedUrl).pathname;
+    } catch {
+      return normalizedUrl;
+    }
+  })();
 
   // 文本中除 URL 外的提取码（仅当 URL 本身不带提取码时使用）
   const textPwd = extractPwd(fullText);
 
   for (const rule of RULES) {
-    const m = rule.regex.exec(probe);
+    const m = rule.regex.exec(probe) || rule.regex.exec(probePath);
     if (!m) continue;
     // 避免 ilanzou 被 lanzou 规则或反之误判：如果 host 含 ilanzou 而规则是 lanzou，跳过
     if (rule.provider === "lanzou" && /(?:^|\.)ilanzou\./i.test(host)) continue;
@@ -245,7 +269,7 @@ export function detectLinks(text: string): ParsedUrl[] {
 
   // 如果没有常规 URL，也尝试把「pan.quark.cn/s/xxx」这类无协议文本识别出来
   if (!spans.length) {
-    const bareRe = /(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|(?:pan|yun)\.baidu\.com|yun\.139\.com|123(?:865|912|684|pan)\.(?:com|cn)|share\.123pan\.cn|115(?:cdn|rc)?\.com|guangyapan\.com|(?:[a-z0-9-]+\.)?(?:ilanzou|lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn))\/[^\s"'<>，。；、）)】\]}]+/gi;
+    const bareRe = /(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|(?:pan|yun)\.baidu\.com|(?:aliyundrive|alipan)\.(?:com|cn)|cloud\.189\.cn|yun\.139\.com|123(?:865|912|684|pan)\.(?:com|cn)|share\.123pan\.cn|115(?:cdn|rc)?\.com|guangyapan\.com|(?:[a-z0-9-]+\.)?(?:ilanzou|lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn))\/[^\s"'<>，。；、）)】\]}]+/gi;
     while ((m = bareRe.exec(s))) spans.push({ tok: m[0], start: m.index, end: m.index + m[0].length });
   }
 
