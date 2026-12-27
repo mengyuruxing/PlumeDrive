@@ -4,11 +4,12 @@
  * License: AGPL-3.0-or-later
  */
 import { describe, expect, it } from "vitest";
-import { AliyunAdapter } from "../src/adapters/aligo.js";
+import { AliyunAdapter, normalizeAliyunTargetDir } from "../src/adapters/aligo.js";
 import { Telecom189Adapter } from "../src/adapters/telecom189.js";
-import { DirectAdapter, guessFileName, normalizeDirectUrl, sanitizeName } from "../src/adapters/direct.js";
+import { DirectAdapter, guessFileName, isPrivateHostname, normalizeDirectUrl, sanitizeName } from "../src/adapters/direct.js";
 import { createAdapterRegistry, listProviderMetas } from "../src/adapters/index.js";
-import { detectLinks, extractPwd, stripToShareUrl } from "../src/detector.js";
+import { detectLinks, extractPwd, hostMatchesProvider, stripToShareUrl } from "../src/detector.js";
+import { HttpClient, getHttpContext, probeWithHttpContext, setHttpContext } from "../src/http.js";
 import type { AdapterContext } from "../src/adapters/base.js";
 import type { StoredAccount } from "../src/types.js";
 
@@ -392,18 +393,17 @@ describe("天翼云盘适配器（mock 契约）", () => {
     });
   });
 
-  it("分享/个人盘直链需要登录态：未登录给 AUTH_REQUIRED；登录后取 fileDownloadUrl", async () => {
+  it("个人盘直链需要登录态：未登录给 AUTH_REQUIRED；登录后读取顶层 downloadUrl 并带 Cookie", async () => {
     const { http } = makeHttp([
       ...telecomRoutes(),
-      ({ url }: RecordedCall) => (/getFileInfo\.action/.test(url) ? { json: { fileDownloadUrl: "https://dl.example.com/synthetic" } } : undefined),
+      ({ url }: RecordedCall) => (/getFileInfo\.action/.test(url) ? { json: { downloadUrl: "//dl.example.com/synthetic" } } : undefined),
     ]);
     const ad = new Telecom189Adapter();
-    const parsed = await ad.parseShare(ctxOf(http), "https://cloud.189.cn/web/share?code=Ab12Cd34");
-    const file = parsed.files.find((f) => f.name === "报告.pdf")!;
-    await expect(ad.getShareDownloadLinks(ctxOf(http), parsed.context, [file])).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    const file: RemoteFile = { id: "f-1", name: "报告.pdf", isDir: false, size: 10, provider: "aligo", meta: { fileId: "f-1" } };
+    await expect(ad.getAccountFileDownloadLinks(ctxOf(http), [file])).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
 
     const acc = account("aligo", { cookie: "COOKIE_LOGIN_USER=synthetic-user; JSESSIONID=synthetic-session" });
-    const links = await ad.getShareDownloadLinks(ctxOf(http, acc), parsed.context, [file]);
+    const links = await ad.getAccountFileDownloadLinks(ctxOf(http, acc), [file]);
     expect(links[0].url).toBe("https://dl.example.com/synthetic");
     expect(links[0].headers?.Cookie).toContain("COOKIE_LOGIN_USER");
   });
@@ -534,5 +534,462 @@ describe("适配器注册表", () => {
     registry.set("future-pan" as any, { meta: { ...meta, id: "future-pan" as any, shortName: "FuturePan" } } as any);
     const ids = listProviderMetas(registry).map((m) => m.id as string);
     expect(ids).toContain("future-pan");
+  });
+});
+
+// ─────────────────────────── 审查修复回归：阿里云盘 ───────────────────────────
+
+describe("阿里云盘修复回归（凭证解析 / 真实 drive_id / 默认转存目录 / 错误边界）", () => {
+  const tokenRoute: Route = ({ url }) =>
+    /\/v2\/account\/token$/.test(url)
+      ? { json: { access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token", expires_in: 7200 } }
+      : undefined;
+  const userRoute: Route = ({ url, headers }) =>
+    /\/v2\/user\/get$/.test(url) && headers.Authorization === "Bearer synthetic-access-token"
+      ? { json: { nick_name: "测试用户", default_drive_id: "drive-default-1", resource_drive_id: "drive-resource-1" } }
+      : undefined;
+
+  it("Cookie 粘贴 refresh_token= / 裸 refresh_token / 整段 JSON 都走刷新；access_token 直接使用", async () => {
+    const variants: Array<{ name: string; secret: Record<string, string>; expectRefresh: boolean }> = [
+      { name: "refresh_token Cookie", secret: { cookie: "refresh_token=synthetic-refresh-token" }, expectRefresh: true },
+      { name: "裸 refresh_token", secret: { cookie: "synthetic-refresh-token" }, expectRefresh: true },
+      { name: "整段 token JSON", secret: { cookie: JSON.stringify({ refresh_token: "synthetic-refresh-token" }) }, expectRefresh: true },
+      { name: "secret.token 整段 JSON", secret: { token: JSON.stringify({ refresh_token: "synthetic-refresh-token", access_token: "ignored" }) }, expectRefresh: true },
+      { name: "access_token Cookie", secret: { cookie: "access_token=synthetic-access-token" }, expectRefresh: false },
+    ];
+    for (const v of variants) {
+      const { http, calls } = makeHttp([tokenRoute, userRoute]);
+      const ad = new AliyunAdapter();
+      const res = await ad.validateAccount(ctxOf(http, account("aliyun", v.secret)));
+      expect(res.ok, v.name).toBe(true);
+      const tokenCalls = calls.filter((c) => /\/v2\/account\/token$/.test(c.url));
+      expect(tokenCalls.length, v.name).toBe(v.expectRefresh ? 1 : 0);
+      if (v.expectRefresh) {
+        expect((tokenCalls[0].body as any)?.refresh_token).toBe("synthetic-refresh-token");
+      }
+    }
+  });
+
+  it("个人盘列表与取直链使用真实 resource_drive_id，不再使用非法的字符串 resource", async () => {
+    const { http, calls } = makeHttp([
+      tokenRoute,
+      userRoute,
+      ({ url }: RecordedCall) =>
+        /\/adrive\/v2\/file\/list$/.test(url)
+          ? { json: { items: [{ file_id: "own-1", name: "个人文件.txt", type: "file", size: 12, parent_file_id: "root" }], next_marker: "" } }
+          : undefined,
+      ({ url }: RecordedCall) =>
+        /\/v2\/file\/get_download_url$/.test(url) ? { json: { url: "https://cdn.example.com/own-1" } } : undefined,
+    ]);
+    const ad = new AliyunAdapter();
+    const acc = account("aliyun", { refreshToken: "synthetic-refresh-token" });
+    const list = await ad.listAccountFiles(ctxOf(http, acc), "/");
+    expect(list.folderId).toBe("root");
+    expect(list.files[0].name).toBe("个人文件.txt");
+    const listCall = calls.find((c) => /\/adrive\/v2\/file\/list$/.test(c.url));
+    expect((listCall?.body as any)?.drive_id).toBe("drive-resource-1");
+    const links = await ad.getAccountFileDownloadLinks(ctxOf(http, acc), list.files);
+    expect(links[0].url).toBe("https://cdn.example.com/own-1");
+    const dlCall = calls.find((c) => /\/v2\/file\/get_download_url$/.test(c.url));
+    expect((dlCall?.body as any)?.drive_id).toBe("drive-resource-1");
+  });
+
+  it("转存默认目标 0 / 空 / / 都归一化为 root（不再把 0 传给 to_parent_file_id）", async () => {
+    expect(normalizeAliyunTargetDir("0")).toBe("root");
+    expect(normalizeAliyunTargetDir("")).toBe("root");
+    expect(normalizeAliyunTargetDir("/")).toBe("root");
+    expect(normalizeAliyunTargetDir("folder-other")).toBe("folder-other");
+    for (const target of ["0", "", "/"]) {
+      const { http, calls } = makeHttp([
+        tokenRoute,
+        userRoute,
+        ({ url }: RecordedCall) => (/\/v2\/file\/copy$/.test(url) ? { json: { file_id: "copied-1" } } : undefined),
+      ]);
+      const ad = new AliyunAdapter();
+      const acc = account("aliyun", { refreshToken: "synthetic-refresh-token" });
+      const context = { provider: "aliyun", shareKey: "share-1", raw: { shareToken: "cached-token", shareTokenExpiresAt: Date.now() + 3600_000, driveId: "" } };
+      const item: RemoteFile = { id: "file-1", name: "a.txt", isDir: false, size: 1, provider: "aliyun", meta: { fileId: "file-1" } };
+      const result = await ad.saveShareItems(ctxOf(http, acc), context as any, [item], target);
+      expect(result.ok, `target=${JSON.stringify(target)}`).toBe(true);
+      expect(result.targetDir, `target=${JSON.stringify(target)}`).toBe("root");
+      const copyCall = calls.find((c) => /\/v2\/file\/copy$/.test(c.url));
+      expect((copyCall?.body as any)?.to_parent_file_id, `target=${JSON.stringify(target)}`).toBe("root");
+    }
+  });
+
+  it("HTTP 4xx/5xx 但 JSON 没有错误码时不能当作成功", async () => {
+    const { http } = makeHttp([
+      tokenRoute,
+      ({ url }: RecordedCall) => (/\/v2\/user\/get$/.test(url) ? { status: 502, json: { message: "bad gateway" } } : undefined),
+    ]);
+    const res = await new AliyunAdapter().validateAccount(ctxOf(http, account("aliyun", { refreshToken: "synthetic-refresh-token" })));
+    expect(res.ok).toBe(false);
+  });
+
+  it("shareKeyFromUrl 严格校验阿里云盘域名，查询串里的阿里链接不会被当作分享", () => {
+    const ad = new AliyunAdapter();
+    expect(ad.shareKeyFromUrl("https://www.alipan.com/s/AbCd1234")).toBe("AbCd1234");
+    expect(() => ad.shareKeyFromUrl("https://evil.com/?u=https://www.alipan.com/s/AbCd1234")).toThrow();
+    expect(() => ad.shareKeyFromUrl("https://example.com/s/AbCd1234")).toThrow();
+  });
+
+  it("分享目录超过分页上限时返回 warnings 而不是静默截断", async () => {
+    const { http } = makeHttp([
+      ...aliyunRoutes(),
+      ({ url }: RecordedCall) => {
+        if (!/file\/list_by_share$/.test(url)) return undefined;
+        return { json: { items: [{ file_id: "f-1", name: "分页文件.txt", type: "file", size: 1 }], next_marker: "next-page" } };
+      },
+    ]);
+    const parsed = await new AliyunAdapter().parseShare(ctxOf(http), `https://www.alipan.com/s/${SHARE_KEY}`);
+    expect(parsed.files.length).toBe(30);
+    expect(parsed.warnings?.length).toBe(1);
+    expect(parsed.warnings?.[0]).toContain("3000");
+  });
+});
+
+// ─────────────────────────── 审查修复回归：天翼云盘 ───────────────────────────
+
+describe("天翼云盘修复回归（登录态校验 / 取直链字段 / 分享 Cookie / 分享下载提示）", () => {
+  const successRoutes = (): Route[] => [
+    ...telecomRoutes(),
+    ({ url, headers }: RecordedCall) =>
+      /getUserInfoForPortal\.action$/.test(url) && String(headers.Cookie || "").includes("COOKIE_LOGIN_USER")
+        ? { json: { res_code: 0, userInfo: { loginName: "synthetic_user", nickName: "合成天翼用户" } } }
+        : undefined,
+  ];
+  const acc = account("aligo", { cookie: "COOKIE_LOGIN_USER=synthetic-user; JSESSIONID=synthetic-session" });
+
+  it("校验账号：HTTP 400 / 缺失 res_code / 缺少登录标识都判失败；res_code=0 且有 loginName 才通过", async () => {
+    const ad = new Telecom189Adapter();
+    const http400 = makeHttp([({ url }: RecordedCall) =>
+      /getUserInfoForPortal\.action$/.test(url) ? { status: 400, json: { errorCode: "invalid_session", errorMsg: "登录失效" } } : undefined,
+    ]);
+    expect((await ad.validateAccount(ctxOf(http400.http, acc))).ok).toBe(false);
+
+    const missingCode = makeHttp([({ url }: RecordedCall) =>
+      /getUserInfoForPortal\.action$/.test(url) ? { json: { userInfo: { loginName: "x", nickName: "n" } } } : undefined,
+    ]);
+    expect((await ad.validateAccount(ctxOf(missingCode.http, acc))).ok).toBe(false);
+
+    const noIdentity = makeHttp([({ url }: RecordedCall) =>
+      /getUserInfoForPortal\.action$/.test(url) ? { json: { res_code: 0, userInfo: {} } } : undefined,
+    ]);
+    expect((await ad.validateAccount(ctxOf(noIdentity.http, acc))).ok).toBe(false);
+
+    const ok = await ad.validateAccount(ctxOf(makeHttp(successRoutes()).http, acc));
+    expect(ok.ok).toBe(true);
+    expect(ok.nickname).toBe("合成天翼用户");
+
+    const noCookie = await ad.validateAccount(ctxOf(makeHttp([]).http, account("aligo", {})));
+    expect(noCookie.ok).toBe(false);
+  });
+
+  it("分享目录：HTTP 400 / 缺失 res_code 时报错，绝不静默当成空目录", async () => {
+    const ad = new Telecom189Adapter();
+    const http400 = makeHttp([({ url }: RecordedCall) =>
+      /getShareInfoByCodeV2\.action/.test(url) ? { status: 400, json: { errorCode: "x", errorMsg: "请先登录" } } : undefined,
+    ]);
+    await expect(ad.parseShare(ctxOf(http400.http), "https://cloud.189.cn/web/share?code=Synthetic189")).rejects.toMatchObject({
+      code: "AUTH_REQUIRED",
+    });
+
+    const missingCode = makeHttp([({ url }: RecordedCall) =>
+      /getShareInfoByCodeV2\.action/.test(url) ? { json: { shareId: "share-1", fileName: "缺 res_code" } } : undefined,
+    ]);
+    await expect(ad.parseShare(ctxOf(missingCode.http), "https://cloud.189.cn/web/share?code=Synthetic189")).rejects.toMatchObject({
+      code: "TELECOM_SHARE_NOT_FOUND",
+    });
+
+    const listMissingCode = makeHttp([
+      ({ url }: RecordedCall) => (/getShareInfoByCodeV2\.action/.test(url) ? { json: { res_code: 0, shareId: "share-1", fileName: "ok" } } : undefined),
+      ({ url }: RecordedCall) => (/listShareDir\.action/.test(url) ? { json: { fileListAO: { count: 0, fileList: [], folderList: [] } } } : undefined),
+    ]);
+    await expect(ad.parseShare(ctxOf(listMissingCode.http), "https://cloud.189.cn/web/share?code=Synthetic189")).rejects.toMatchObject({
+      code: "TELECOM_LIST_FAIL",
+    });
+  });
+
+  it("分享接口在账号已登录时携带 Cookie（风控要求登录的分享也能解析）", async () => {
+    const { http, calls } = makeHttp(successRoutes());
+    const parsed = await new Telecom189Adapter().parseShare(ctxOf(http, acc), "https://cloud.189.cn/web/share?code=Ab12Cd34", "xy78");
+    expect(parsed.files.length).toBeGreaterThan(0);
+    const infoCall = calls.find((c) => /getShareInfoByCodeV2\.action/.test(c.url));
+    const listCall = calls.find((c) => /listShareDir\.action/.test(c.url));
+    expect(infoCall?.headers.Cookie).toContain("COOKIE_LOGIN_USER");
+    expect(listCall?.headers.Cookie).toContain("COOKIE_LOGIN_USER");
+  });
+
+  it("个人盘取直链读取顶层 downloadUrl 并补全协议；兼容 fileDownloadUrl；非法地址报错", async () => {
+    const personalRoutes = (payload: Record<string, unknown>): Route[] => [
+      ...successRoutes(),
+      ({ url }: RecordedCall) => (/getFileInfo\.action/.test(url) ? { json: payload } : undefined),
+    ];
+    const item: RemoteFile = { id: "f-1", name: "个人盘文件.bin", isDir: false, size: 10, provider: "aligo", meta: { fileId: "f-1" } };
+    const ad = new Telecom189Adapter();
+
+    const protoRelative = makeHttp(personalRoutes({ downloadUrl: "//dl.example.com/file?id=1" }));
+    const links = await ad.getAccountFileDownloadLinks(ctxOf(protoRelative.http, acc), [item]);
+    expect(links[0].url).toBe("https://dl.example.com/file?id=1");
+    expect(protoRelative.calls.some((c) => /getFileInfo\.action/.test(c.url))).toBe(true);
+
+    const legacy = makeHttp(personalRoutes({ fileDownloadUrl: "https://dl.example.com/legacy" }));
+    expect((await ad.getAccountFileDownloadLinks(ctxOf(legacy.http, acc), [item]))[0].url).toBe("https://dl.example.com/legacy");
+
+    const bad = makeHttp(personalRoutes({ downloadUrl: "javascript:alert(1)" }));
+    await expect(ad.getAccountFileDownloadLinks(ctxOf(bad.http, acc), [item])).rejects.toMatchObject({
+      code: "TELECOM_BAD_DOWNLOAD_URL",
+    });
+
+    const http401 = makeHttp([...successRoutes(), ({ url }: RecordedCall) => (/getFileInfo\.action/.test(url) ? { status: 401, json: { errorMsg: "登录失效" } } : undefined)]);
+    await expect(ad.getAccountFileDownloadLinks(ctxOf(http401.http, acc), [item])).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+
+  it("分享文件直接下载未实现：能力声明降级并给出明确提示，而不是调用个人盘接口", async () => {
+    const { http, calls } = makeHttp(successRoutes());
+    const ad = new Telecom189Adapter();
+    expect(ad.meta.capabilities.directLocalDownload).toBe(false);
+    const parsed = await ad.parseShare(ctxOf(http, acc), "https://cloud.189.cn/web/share?code=Ab12Cd34", "xy78");
+    const file = parsed.files.find((f) => !f.isDir)!;
+    await expect(ad.getShareDownloadLinks(ctxOf(http, acc), { ...parsed.context }, [file])).rejects.toMatchObject({
+      code: "TELECOM_SHARE_DOWNLOAD_UNSUPPORTED",
+    });
+    expect(calls.some((c) => /getFileInfo\.action/.test(c.url))).toBe(false);
+    // 分享目录接口若返回 downloadUrl，则仍可直接使用
+    const links = await ad.getShareDownloadLinks(ctxOf(http, acc), { ...parsed.context }, [
+      { ...file, meta: { ...(file.meta || {}), downloadUrl: "//dl.example.com/share-direct" } },
+    ]);
+    expect(links[0].url).toBe("https://dl.example.com/share-direct");
+  });
+
+  it("个人盘目录接口 HTTP 400 / 缺少 res_code 时报错", async () => {
+    const ad = new Telecom189Adapter();
+    const http400 = makeHttp([({ url }: RecordedCall) => (/listFiles\.action/.test(url) ? { status: 400, json: { errorCode: "x", errorMsg: "bad" } } : undefined)]);
+    await expect(ad.listAccountFiles(ctxOf(http400.http, acc), "/")).rejects.toMatchObject({ code: "TELECOM_HTTP_ERROR" });
+    const missing = makeHttp([({ url }: RecordedCall) => (/listFiles\.action/.test(url) ? { json: { fileListAO: { count: 0, fileList: [], folderList: [] } } } : undefined)]);
+    await expect(ad.listAccountFiles(ctxOf(missing.http, acc), "/")).rejects.toMatchObject({ code: "TELECOM_LIST_FAIL" });
+  });
+
+  it("shareCodeFromUrl 严格校验 cloud.189.cn 域名", () => {
+    const ad = new Telecom189Adapter();
+    expect(ad.shareCodeFromUrl("https://cloud.189.cn/web/share?code=Ab12Cd34")).toBe("Ab12Cd34");
+    expect(() => ad.shareCodeFromUrl("https://evil.com/web/share?code=Ab12Cd34")).toThrow();
+    expect(() => ad.shareCodeFromUrl("https://cloud.189.cn.evil.com/t/Ab12Cd34")).toThrow();
+  });
+
+  it("分享目录超过分页上限时返回 warnings", async () => {
+    let page = 0;
+    const { http } = makeHttp([
+      ...successRoutes().filter((r) => {
+        // 只保留信息/用户路由，目录路由用自定义分页实现覆盖
+        const probe = r({ url: "https://cloud.189.cn/api/open/share/listShareDir.action", method: "POST", headers: {}, body: "" });
+        return !probe;
+      }),
+      ({ url }: RecordedCall) =>
+        /getShareInfoByCodeV2\.action/.test(url) ? { json: { res_code: 0, shareId: "share-1", fileName: "分页分享" } } : undefined,
+      ({ url }: RecordedCall) => {
+        if (!/listShareDir\.action/.test(url)) return undefined;
+        page += 1;
+        return { json: { res_code: 0, fileListAO: { count: 99999, folderList: [], fileList: [{ id: `f-${page}`, name: `文件${page}.txt`, size: 1, isFolder: 0 }] } } };
+      },
+    ]);
+    const parsed = await new Telecom189Adapter().parseShare(ctxOf(http, acc), "https://cloud.189.cn/web/share?code=Ab12Cd34", "xy78");
+    expect(parsed.files.length).toBe(30);
+    expect(parsed.warnings?.length).toBe(1);
+  });
+});
+
+// ─────────────────────────── 审查修复回归：通用直链 ───────────────────────────
+
+describe("通用直链修复回归（HEAD HTML / 流式探测 / SSRF / http 保留）", () => {
+  it("HEAD 返回 200 text/html 时直接判为网页而不是文件（不依赖测试注入 fetch）", async () => {
+    const http = {
+      request: async (url: string) => ({
+        status: 200,
+        ok: true,
+        url,
+        headers: { "content-type": "text/html; charset=utf-8", "content-length": "1234" },
+        data: null,
+      }),
+    };
+    await expect(new DirectAdapter().parseShare(ctxOf(http), "https://cdn.example.com/page")).rejects.toMatchObject({
+      code: "DIRECT_IS_HTML",
+    });
+  });
+
+  it("GET 未声明 text/html 但响应体是 HTML 时也判为网页", async () => {
+    const html = new TextEncoder().encode("<!DOCTYPE html><html><body>not a file</body></html>");
+    const http = {
+      request: async (url: string, opts: any) => {
+        if (opts.method === "HEAD") return { status: 405, ok: false, url, headers: {}, data: null };
+        return { status: 200, ok: true, url, headers: { "content-length": String(html.length) }, data: html };
+      },
+    };
+    await expect(new DirectAdapter().parseShare(ctxOf(http), "https://cdn.example.com/fake.bin")).rejects.toMatchObject({
+      code: "DIRECT_IS_HTML",
+    });
+  });
+
+  it("GET Range 探测使用 maxBytes，服务端忽略 Range 返回 200 时也不会整包读取", async () => {
+    const calls: any[] = [];
+    const http = {
+      request: async (url: string, opts: any) => {
+        calls.push(opts);
+        if (opts.method === "HEAD") return { status: 405, ok: false, url, headers: {}, data: null };
+        return {
+          status: 200,
+          ok: true,
+          url,
+          headers: { "content-length": "999999999", "content-type": "application/octet-stream" },
+          data: new Uint8Array(16),
+        };
+      },
+    };
+    const parsed = await new DirectAdapter().parseShare(ctxOf(http), "https://cdn.example.com/big.bin");
+    expect(parsed.files[0].name).toBe("big.bin");
+    const getCall = calls.find((c) => c.method === "GET");
+    expect(getCall?.maxBytes).toBe(2048);
+    expect(getCall?.responseType).toBe("arraybuffer");
+    expect(getCall?.redirect).toBe("manual");
+  });
+
+  it("HttpClient maxBytes 流式读取到上限后取消响应体（不读完整个流）", async () => {
+    let cancelled = false;
+    let chunksPulled = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        controller.enqueue(new Uint8Array(8192).fill(65));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const prev = getHttpContext();
+    setHttpContext({ fetchImpl: (async () => new Response(stream, { status: 200 })) as unknown as typeof fetch });
+    try {
+      const http = new HttpClient();
+      const res = await http.request<any>("https://example.com/big.bin", { responseType: "arraybuffer", maxBytes: 16 });
+      expect((res.data as Uint8Array).byteLength).toBe(16);
+      expect(cancelled).toBe(true);
+      expect(chunksPulled).toBeLessThanOrEqual(2);
+    } finally {
+      setHttpContext(prev);
+    }
+  });
+
+  it("probeWithHttpContext 在 HEAD 返回 405 时回退 GET Range", async () => {
+    const methods: string[] = [];
+    const prev = getHttpContext();
+    setHttpContext({
+      fetchImpl: (async (_url: string, init: any) => {
+        methods.push(String(init?.method || "GET"));
+        if (String(init?.method) === "HEAD") return new Response(null, { status: 405 });
+        return new Response(null, { status: 206, headers: { "content-range": "bytes 0-0/1234", "content-type": "application/octet-stream" } });
+      }) as unknown as typeof fetch,
+    });
+    try {
+      const probe = await probeWithHttpContext("https://example.com/a.bin", {});
+      expect(probe?.status).toBe(206);
+      expect(methods).toEqual(["HEAD", "GET"]);
+    } finally {
+      setHttpContext(prev);
+    }
+  });
+
+  it("SSRF 防护：默认拒绝本机/内网/链路本地/元数据地址，显式开启后放行", () => {
+    expect(isPrivateHostname("127.0.0.1")).toBe(true);
+    expect(isPrivateHostname("10.1.2.3")).toBe(true);
+    expect(isPrivateHostname("172.16.0.5")).toBe(true);
+    expect(isPrivateHostname("192.168.1.1")).toBe(true);
+    expect(isPrivateHostname("169.254.169.254")).toBe(true);
+    expect(isPrivateHostname("100.64.0.1")).toBe(true);
+    expect(isPrivateHostname("::1")).toBe(true);
+    expect(isPrivateHostname("fe80::1")).toBe(true);
+    expect(isPrivateHostname("localhost")).toBe(true);
+    expect(isPrivateHostname("example.com")).toBe(false);
+    expect(isPrivateHostname("8.8.8.8")).toBe(false);
+
+    for (const url of [
+      "http://127.0.0.1/a.bin",
+      "http://192.168.1.5/a.bin",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://[::1]/a.bin",
+      "http://localhost:8080/a.bin",
+    ]) {
+      expect(() => normalizeDirectUrl(url), url).toThrow();
+    }
+    expect(normalizeDirectUrl("http://127.0.0.1/a.bin", { allowPrivate: true })).toBe("http://127.0.0.1/a.bin");
+    // http-only 直链不再被强改为 https
+    expect(normalizeDirectUrl("http://example.com/a.bin")).toBe("http://example.com/a.bin");
+  });
+
+  it("重定向逐跳校验：公网链接 302 到内网地址会被拦截", async () => {
+    const http = {
+      request: async (url: string, opts: any) => {
+        if (url.includes("cdn.example.com/start")) {
+          return { status: 302, ok: false, url, headers: { location: "http://127.0.0.1/secret" }, data: null };
+        }
+        return { status: 200, ok: true, url, headers: { "content-length": "10", "content-type": "application/octet-stream" }, data: new Uint8Array(10) };
+      },
+    };
+    await expect(new DirectAdapter().probe(ctxOf(http), "https://cdn.example.com/start")).rejects.toMatchObject({
+      code: "DIRECT_BLOCKED_HOST",
+    });
+    // 显式允许内网时可跟随
+    const ctx: AdapterContext = { http, allowPrivateNetwork: true };
+    const probed = await new DirectAdapter().probe(ctx, "https://cdn.example.com/start");
+    expect(probed.finalUrl).toBe("http://127.0.0.1/secret");
+  });
+});
+
+// ─────────────────────────── 审查修复回归：链接识别 ───────────────────────────
+
+describe("链接误判与 URL 边界回归（主机边界 / 中文路径 / http 协议）", () => {
+  it("普通链接的查询串/路径里出现网盘域名时不会被误判成网盘分享", () => {
+    const fakeNext = detectLinks("https://example.com/file.zip?next=https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view")[0];
+    expect(fakeNext.provider).not.toBe("gdrive");
+    expect(fakeNext.provider).toBe("direct");
+
+    const fakeOnedrive = detectLinks("https://example.com/path/onedrive.com/foo")[0];
+    expect(fakeOnedrive.provider).not.toBe("onedrive");
+
+    const fakeAli = detectLinks("https://evil.com/?u=https://www.alipan.com/s/AbCd1234")[0];
+    expect(fakeAli.provider).not.toBe("aliyun");
+
+    const fakeBaidu = detectLinks("https://example.com/?x=pan.baidu.com/share/init?surl=abc")[0];
+    expect(fakeBaidu.provider).not.toBe("baidu");
+  });
+
+  it("hostMatchesProvider 按域名后缀严格匹配", () => {
+    expect(hostMatchesProvider("aliyun", "www.alipan.com")).toBe(true);
+    expect(hostMatchesProvider("aliyun", "evilalipan.com")).toBe(false);
+    expect(hostMatchesProvider("gdrive", "drive.google.com")).toBe(true);
+    expect(hostMatchesProvider("gdrive", "drive.google.com.evil.com")).toBe(false);
+    expect(hostMatchesProvider("onedrive", "1drv.ms")).toBe(true);
+    expect(hostMatchesProvider("onedrive", "onedrive.live.com.evil.com")).toBe(false);
+    expect(hostMatchesProvider("lanzou", "www.lanzoux.com")).toBe(true);
+    expect(hostMatchesProvider("lanzou", "ilanzou.com")).toBe(false);
+  });
+
+  it("直链中文路径不被截断，http-only 直链保留原始协议", () => {
+    const cn = detectLinks("https://example.com/文件.zip")[0];
+    expect(cn.provider).toBe("direct");
+    expect(cn.url).toBe("https://example.com/文件.zip");
+    expect(stripToShareUrl("https://example.com/文件.zip")).toBe("https://example.com/文件.zip");
+
+    const httpOnly = detectLinks("http://example.com/a.zip")[0];
+    expect(httpOnly.provider).toBe("direct");
+    expect(httpOnly.url).toBe("http://example.com/a.zip");
+    expect(stripToShareUrl("http://example.com/a.zip")).toBe("http://example.com/a.zip");
+    expect(stripToShareUrl("http://pan.quark.cn/s/abc123")).toBe("http://pan.quark.cn/s/abc123");
+  });
+
+  it("网址后直接跟中文说明文本时仍会正确截断并提取提取码", () => {
+    const share = detectLinks("https://pan.quark.cn/s/abc123提取码:1234")[0];
+    expect(share.provider).toBe("quark");
+    expect(share.url).toBe("https://pan.quark.cn/s/abc123");
+    expect(share.pwd).toBe("1234");
+    expect(extractPwd("提取码：ab12")).toBe("ab12");
   });
 });

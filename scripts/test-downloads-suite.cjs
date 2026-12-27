@@ -181,6 +181,12 @@ function handlePanCompatMock(pathname, req, res, helpers) {
       });
     }), true;
   }
+  if (pathname === "/api/open/user/getUserInfoForPortal.action") {
+    if (!(req.headers.cookie || "").includes("COOKIE_LOGIN_USER")) {
+      return sendJson(200, { res_code: 1, res_message: "请先登录" }), true;
+    }
+    return sendJson(200, { res_code: 0, userInfo: { loginName: "synthetic_user", nickName: "合成天翼用户" } }), true;
+  }
 
   // ── 通用直链（含 Range） ──
   if (pathname === "/direct/sample.bin") {
@@ -515,34 +521,38 @@ const MOCK_ROUTES = {
 };
 
 function makeMockFetch(mockBase) {
+  const mockPort = new URL(mockBase).port;
   return async (input, init) => {
     const raw = typeof input === "string" ? input : input.url;
-    let target = raw;
+    let u;
     try {
-      const u = new URL(raw);
-      const host = u.hostname.toLowerCase();
-      // 直链适配器：https://127.0.0.1:T/<path> → mock 服务器同路径（只映射到 mock 本身，避免误伤其它地址）
-      if (u.protocol === "https:" && (host === "127.0.0.1" || host === "localhost")) {
-        return fetch(`${mockBase}${u.pathname}${u.search}`, { ...init, redirect: "follow" });
-      }
-      // OneDrive 短链：1drv.ms → mock 的短链跳转端点
-      if (host === "1drv.ms" || host === "1drv.live.com") {
-        return fetch(`${mockBase}/od-short${u.pathname}${u.search}`, { ...init, redirect: "follow" });
-      }
-      for (const conf of Object.values(MOCK_ROUTES)) {
-        if (!conf.hosts.includes(host)) continue;
-        const okPath = (conf.paths || []).some((p) => u.pathname === p) || (conf.prefixes || []).some((p) => u.pathname.startsWith(p));
-        if (!okPath) {
-          throw new Error(`测试拦截：未在 mock 中登记的网盘接口 ${raw}`);
-        }
-        target = `${mockBase}${u.pathname}${u.search}`;
-        break;
-      }
-    } catch (e) {
-      if (String(e?.message || e).startsWith("测试拦截")) throw e;
-      // 非法 URL 交给原始 fetch 报错
+      u = new URL(raw);
+    } catch {
+      throw new Error(`测试拦截：无法解析的请求地址 ${raw}`);
     }
-    return fetch(target, { ...init, redirect: "follow" });
+    const host = u.hostname.toLowerCase();
+    // 直接访问本机 mock 服务器（http://127.0.0.1:mock端口/...）允许透传
+    if ((host === "127.0.0.1" || host === "localhost") && u.protocol === "http:" && u.port === mockPort) {
+      return fetch(raw, { ...init, redirect: "follow" });
+    }
+    // 直链适配器：https://127.0.0.1:T/<path> → mock 服务器同路径（只映射到 mock 本身，避免误伤其它地址）
+    if (u.protocol === "https:" && (host === "127.0.0.1" || host === "localhost")) {
+      return fetch(`${mockBase}${u.pathname}${u.search}`, { ...init, redirect: "follow" });
+    }
+    // OneDrive 短链：1drv.ms → mock 的短链跳转端点
+    if (host === "1drv.ms" || host === "1drv.live.com") {
+      return fetch(`${mockBase}/od-short${u.pathname}${u.search}`, { ...init, redirect: "follow" });
+    }
+    for (const conf of Object.values(MOCK_ROUTES)) {
+      if (!conf.hosts.includes(host)) continue;
+      const okPath = (conf.paths || []).some((p) => u.pathname === p) || (conf.prefixes || []).some((p) => u.pathname.startsWith(p));
+      if (!okPath) {
+        throw new Error(`测试拦截：未在 mock 中登记的网盘接口 ${raw}`);
+      }
+      return fetch(`${mockBase}${u.pathname}${u.search}`, { ...init, redirect: "follow" });
+    }
+    // 任何未登记的主机/接口一律拦截，绝不回退真实网络请求
+    throw new Error(`测试拦截：未在 mock 中登记的请求 ${raw}`);
   };
 }
 
@@ -631,7 +641,7 @@ async function main() {
 
   // 配置隔离的默认下载目录与较低并发（用于并发上限测试）
   const defaultDir = path.join(tmp, "默认下载目录_默认");
-  await api(base, "PUT", "/api/settings", { downloadDir: defaultDir, threadCount: 4, maxConcurrentTasks: 2, chunkSizeMb: 2, timeoutSeconds: 30 });
+  await api(base, "PUT", "/api/settings", { downloadDir: defaultDir, threadCount: 4, maxConcurrentTasks: 2, chunkSizeMb: 2, timeoutSeconds: 30, allowPrivateDirect: true });
 
   try {
     // 0. 设置保存生效校验
@@ -895,15 +905,26 @@ async function main() {
       return { aliAccId, badStatus: bad.status };
     });
 
+    await run("阿里云盘账号：Cookie 输入框粘贴 refresh_token=... 也能正确刷新令牌并建号", async () => {
+      const res = await api(base, "POST", "/api/accounts/cookie", {
+        provider: "aliyun", label: "Cookie粘贴阿里云盘", cookie: "refresh_token=synthetic-refresh-token",
+      });
+      if (!res.ok) throw new Error(`Cookie 粘贴建号失败: ${JSON.stringify(res.data).slice(0, 300)}`);
+      if (res.data.provider !== "aliyun") throw new Error(`provider 不符: ${res.data.provider}`);
+      return { accountId: res.data.id, nickname: res.data.nickname };
+    });
+
     await run("阿里云盘转存：把分享内容保存到自己网盘（mock copy 接口）", async () => {
       const parsed = await api(base, "POST", "/api/share/parse", { text: `https://www.alipan.com/s/${ALI_SHARE.shareId} 提取码:${ALI_SHARE.passcode}` });
       const file = parsed.data.files.find((f) => !f.isDir);
+      // 故意使用全应用默认的 targetDir="0"：阿里云盘适配器必须归一化为 "root"，不能把 "0" 发给官方接口
       const saved = await api(base, "POST", "/api/share/save", {
-        parseId: parsed.data.id, fileIds: [file.id], targetAccountId: aliAccId, targetDir: "root",
+        parseId: parsed.data.id, fileIds: [file.id], targetAccountId: aliAccId, targetDir: "0",
       });
       if (!saved.ok) throw new Error(JSON.stringify(saved.data).slice(0, 300));
       if (!saved.data.ok || saved.data.savedCount !== 1) throw new Error(`转存结果异常: ${JSON.stringify(saved.data).slice(0, 200)}`);
-      return { savedCount: saved.data.savedCount, message: saved.data.message };
+      if (saved.data.targetDir !== "root") throw new Error(`targetDir 未归一化为 root: ${saved.data.targetDir}`);
+      return { savedCount: saved.data.savedCount, targetDir: saved.data.targetDir, message: saved.data.message };
     });
 
     await run("天翼云盘分享：code= 当分享码、提取码错误有明确报错、正确提取码可浏览目录", async () => {
@@ -917,7 +938,42 @@ async function main() {
       if (names !== "天翼子目录,天翼样本.bin") throw new Error(`目录不符: ${names}`);
       const sub = await api(base, "POST", "/api/share/children", { parseId: parsed.data.id, folderId: "t-sub" });
       if (!sub.ok || sub.data[0]?.name !== "子目录文件.txt") throw new Error("天翼子目录内容不符");
+
+      // 分享文件直接下载当前未实现：必须给出明确提示，而不是拿个人盘接口硬取
+      const dl = await api(base, "POST", "/api/share/download", { parseId: parsed.data.id, fileIds: [parsed.data.files.find((f) => !f.isDir).id] });
+      if (dl.ok) throw new Error("天翼云盘分享文件直接下载不应被当作成功");
+      const dlMsg = String(dl.data?.error?.message || "");
+      if (!/暂不支持直接下载|转存/.test(dlMsg)) throw new Error(`分享下载错误提示不明确: ${dlMsg}`);
       return { files: names, pwdError: badPwd.data?.error?.code };
+    });
+
+    await run("天翼云盘：开启登录风控后，带账号 Cookie 仍能解析分享目录；无账号则提示需要登录", async () => {
+      mockState.telecomLocked = true;
+      try {
+        // 此时尚未添加天翼云盘账号，未登录解析应被风控拒绝
+        const anon = await api(base, "POST", "/api/share/parse", { text: "https://cloud.189.cn/web/share?code=Synthetic189 提取码:xy78" });
+        if (anon.ok) throw new Error("风控开启时未登录解析不应成功");
+        const acc = await api(base, "POST", "/api/accounts/secret", {
+          provider: "aligo", label: "合成天翼账号", secret: { cookie: "COOKIE_LOGIN_USER=synthetic-user; JSESSIONID=synthetic-session" },
+        });
+        if (!acc.ok) throw new Error(`天翼账号建号失败: ${JSON.stringify(acc.data).slice(0, 300)}`);
+        const withAcc = await api(base, "POST", "/api/share/parse", {
+          text: "https://cloud.189.cn/web/share?code=Synthetic189 提取码:xy78", accountId: acc.data.id,
+        });
+        if (!withAcc.ok) throw new Error(`带账号 Cookie 解析失败: ${JSON.stringify(withAcc.data).slice(0, 300)}`);
+        return { accountId: acc.data.id, files: withAcc.data.files.length };
+      } finally {
+        mockState.telecomLocked = false;
+      }
+    });
+
+    await run("通用直链：混合文本中 magnet 排在前面时，合法 http 直链仍能走直链兜底解析", async () => {
+      const parsed = await api(base, "POST", "/api/share/parse", {
+        text: `magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567 ${directUrl(mockBase, "/direct/sample.bin")}`,
+      });
+      if (!parsed.ok) throw new Error(`混合文本直链解析失败: ${JSON.stringify(parsed.data).slice(0, 300)}`);
+      if (parsed.data.provider !== "direct") throw new Error(`provider 应为 direct，实际 ${parsed.data.provider}`);
+      return { provider: parsed.data.provider, fileName: parsed.data.files[0].name };
     });
 
     await run("通用直链：任意文件直链解析出真实文件名/大小（解析器离线、不触网）", async () => {

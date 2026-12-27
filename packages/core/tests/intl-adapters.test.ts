@@ -8,6 +8,7 @@ import {
   GoogleDriveAdapter,
   extractDriveFolderEntries,
   extractDriveTitle,
+  parseDriveFolderEntries,
   parseGoogleDriveUrl,
   unescapeJsString,
 } from "../src/adapters/gdrive.js";
@@ -266,6 +267,83 @@ describe("Google Drive 适配器（mock 契约）", () => {
     const res = await new GoogleDriveAdapter().validateAccount(ctxOf({}));
     expect(res.ok).toBe(true);
   });
+
+  it("解析失败不静默返回空目录：缺少 _DRIVE_ivd / JSON 损坏 / 条目格式全不符都抛 GDRIVE_PARSE_FAILED", async () => {
+    const ad = new GoogleDriveAdapter();
+    const noIvd = makeHttp([
+      ({ url }: RecordedCall) =>
+        url.includes("/drive/folders/") ? { text: "<html><head><title>反爬验证页面</title></head><body>verify</body></html>" } : undefined,
+    ]);
+    await expect(ad.parseShare(ctxOf(noIvd.http), `https://drive.google.com/drive/folders/${GDRIVE_FOLDER_ID}`)).rejects.toMatchObject({
+      code: "GDRIVE_PARSE_FAILED",
+    });
+    expect(parseDriveFolderEntries("<html>no ivd</html>")).toEqual({ ok: false, entries: [] });
+
+    const broken = makeHttp([
+      ({ url }: RecordedCall) =>
+        url.includes("/drive/folders/")
+          ? { text: "<html><head><title>损坏页面 - Google Drive</title></head><body><script>window['_DRIVE_ivd'] = '{not json';</script></body></html>" }
+          : undefined,
+    ]);
+    await expect(ad.parseShare(ctxOf(broken.http), `https://drive.google.com/drive/folders/${GDRIVE_FOLDER_ID}`)).rejects.toMatchObject({
+      code: "GDRIVE_PARSE_FAILED",
+    });
+
+    const badEntries = makeHttp([
+      ({ url }: RecordedCall) =>
+        url.includes("/drive/folders/")
+          ? { text: "<html><head><title>格式变化 - Google Drive</title></head><body><script>window['_DRIVE_ivd'] = \"[[1,2,3]]\";</script></body></html>" }
+          : undefined,
+    ]);
+    await expect(ad.parseShare(ctxOf(badEntries.http), `https://drive.google.com/drive/folders/${GDRIVE_FOLDER_ID}`)).rejects.toMatchObject({
+      code: "GDRIVE_PARSE_FAILED",
+    });
+  });
+
+  it("合法空文件夹（_DRIVE_ivd 存在且为空数组）正常返回空列表", async () => {
+    const emptyHtml = driveFolderHtml("空文件夹", []);
+    const { http } = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyHtml } : undefined),
+    ]);
+    const parsed = await new GoogleDriveAdapter().parseShare(ctxOf(http), `https://drive.google.com/drive/folders/${GDRIVE_FOLDER_ID}`);
+    expect(parsed.title).toBe("空文件夹");
+    expect(parsed.files).toEqual([]);
+  });
+
+  it("open?id= 指向文件时：先探测文件夹页面 404，再按单文件解析（HEAD 200 HTML / zip 都不会误判为文件夹）", async () => {
+    // HEAD 返回 200 的 HTML 确认页（未声明 text/html 以外的正常文件头时也走回退），查看页面给出标题
+    const htmlFile = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { status: 404 } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FILE_ID}`)
+          ? { headers: { "content-type": "text/html; charset=utf-8", "content-length": "4096" } }
+          : undefined,
+      ({ url }: RecordedCall) =>
+        url.includes(`/file/d/${GDRIVE_FILE_ID}/view`)
+          ? { text: "<html><head><title>真实单文件.txt - Google Drive</title></head><body>ok</body></html>" }
+          : undefined,
+    ]);
+    const parsed = await new GoogleDriveAdapter().parseShare(ctxOf(htmlFile.http), `https://drive.google.com/open?id=${GDRIVE_FILE_ID}`);
+    expect(parsed.context.raw.kind).toBe("file");
+    expect(parsed.files[0].name).toBe("真实单文件.txt");
+
+    const zipFile = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { status: 404 } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FILE_ID}`)
+          ? {
+              headers: {
+                "content-type": "application/zip",
+                "content-length": "777",
+                "content-disposition": "attachment; filename=\"archive.zip\"",
+              },
+            }
+          : undefined,
+    ]);
+    const zipParsed = await new GoogleDriveAdapter().parseShare(ctxOf(zipFile.http), `https://drive.google.com/open?id=${GDRIVE_FILE_ID}`);
+    expect(zipParsed.files[0]).toMatchObject({ name: "archive.zip", size: 777, isDir: false });
+    expect(zipParsed.files).toHaveLength(1);
+  });
 });
 
 // ─────────────────────────── OneDrive ───────────────────────────
@@ -435,6 +513,27 @@ describe("OneDrive 适配器（mock 契约）", () => {
   it("validateAccount 无需账号直接通过", async () => {
     const res = await new OneDriveAdapter().validateAccount(ctxOf({}));
     expect(res.ok).toBe(true);
+  });
+
+  it("分页达到上限时返回 warnings，而不是静默少列文件", async () => {
+    let page = 0;
+    const { http } = makeHttp([
+      ({ url }: RecordedCall) => (url === `${GRAPH}/shares/${OD_SHARE_ID}/driveItem` ? { json: odFolderRoot() } : undefined),
+      ({ url }: RecordedCall) => {
+        if (!url.includes("/drives/drive-od-1/items/od-folder/children")) return undefined;
+        page += 1;
+        return {
+          json: {
+            value: [{ id: `od-p-${page}`, name: `第${page}页.txt`, size: 1, parentReference: { driveId: "drive-od-1" } }],
+            "@odata.nextLink": `${GRAPH}/drives/drive-od-1/items/od-folder/children?page=${page + 1}`,
+          },
+        };
+      },
+    ]);
+    const parsed = await new OneDriveAdapter().parseShare(ctxOf(http), OD_SHARE_URL);
+    expect(parsed.files.length).toBe(20);
+    expect(parsed.warnings?.length).toBe(1);
+    expect(parsed.warnings?.[0]).toContain("4000");
   });
 });
 
