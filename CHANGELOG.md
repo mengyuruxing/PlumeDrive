@@ -2,6 +2,32 @@
 
 本项目遵循语义化版本（Semantic Versioning）思路记录公开变更。本文件从 **v0.2.0** 开始记录；更早版本未在此文件回溯整理。
 
+## [Unreleased]
+
+### 新增：阿里云盘、天翼云盘（189）与通用直链适配器
+
+- **阿里云盘（`aliyun`）**：`alipan.com/s/*`、`aliyundrive.com/s/*` 分享链接识别（含 `?code=` 与「提取码:」文案）；匿名接口读分享信息、提取码换分享令牌、分页列分享目录、取分享直链（带官方 Referer 防盗链）、登录后转存到自己网盘并浏览个人盘、`refresh_token` 自动换 `access_token`。
+- **天翼云盘（`aligo`）**：`cloud.189.cn/web/share?code=*` 与 `/t/*` 短链识别；`code` 当分享主键、提取码走表单 `accessCode`；分享目录与子目录浏览；个人盘目录与取直链（需要登录态）。
+- **通用直链（`direct`）**：任意 http(s) 链接 HEAD/Range 探测真实文件名、大小与续传能力；拒绝 `user:pass@`、拒绝把 HTML 页面当文件；`/api/share/parse` 对识别不出网盘的普通链接自动兜底到它，以前只能识别不能解析的直链现在可用。
+- 界面与桌面壳同步：新增 3 个品牌图标、预览元数据、Cookie 提示与桌面 `ProviderId` 联合类型；登录窗口兜底信息补上阿里云盘与天翼云盘。
+- 适配器列表不再「漏项就静默隐藏」：注册表里出现但未列进排序表的 provider 也会展示。
+
+### 修复
+
+- **单文件内核丢失所有动态加载的网盘适配器**（严重）：`scripts/bundle-core.mjs` 只用 esbuild 打包了入口，`import("./quark.js")` 这类适配器模块没被打进 `index.js`，从 bundle 启动时 `tryLoad` 全部静默失败，任何网盘都会提示「暂不支持的网盘类型」。现在用 `packages: "bundle"` 把适配器 chunk 一起打进单文件（`node:*` 内置模块仍保持 external），并补了端到端用例。
+- **下载套件测的是旧内核**：`scripts/test-downloads-suite.cjs` 只要发现 `release/` 里便携包的 `core-dist` 就优先用它（那是发布快照，源码改动后不会刷新），导致源码修复被「测不出来」。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
+
+### 可测试性
+
+- 新增 `setHttpContext` / `probeWithHttpContext`（`packages/core/src/http.ts`）：测试可以注入 fetch 实现，把公网网盘 API 映射到本机 mock，使「解析分享」这类需要请求网盘的流程可以离线、可断言地跑通。生产环境未注入时行为与原先完全一致。
+
+### 验证记录
+
+- `pnpm --filter @plumedrive/core typecheck`、`pnpm --filter @plumedrive/web typecheck`、`pnpm --filter @plumedrive/desktop typecheck` 通过。
+- `pnpm --filter @plumedrive/core test` 51/51（新增 `tests/adapters.test.ts` 20 条）。
+- `node scripts/bundle-core.mjs && node scripts/test-downloads-suite.cjs` 25/25（新增 7 条阿里云盘 / 天翼云盘 / 直链用例）。
+- 全部测试数据为合成 mock，未使用任何真实账号、Cookie、Token 或用户数据。
+
 ## [0.2.2] - 2026-12-26
 
 ### 核心升级：一键更新内置「多源元数据 + 自动测速选镜像 + 失败自动换源 + 强校验 SHA-256」

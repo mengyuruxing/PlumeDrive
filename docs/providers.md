@@ -1,0 +1,65 @@
+# 网盘适配器兼容性清单（本批新增）
+
+本文件说明 PlumeDrive 支持哪些网盘、各自能做到什么程度、协议来源以及已知限制。
+所有适配器都实现同一套接口（`packages/core/src/adapters/base.ts` 的 `NetdiskAdapter`），
+开关能力以 `ProviderMeta.capabilities` 为准，界面与 MCP 都读取这份声明。
+
+## 一、总览
+
+| 网盘 | provider id | 分享解析 | 转存 | 个人盘浏览 | 取直链下载 | 登录方式 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 夸克网盘 | `quark` | ✅ | ✅ | ✅ | ✅ | Cookie |
+| UC 网盘 | `uc` | ✅ | ✅ | ✅ | ✅ | Cookie |
+| 百度网盘 | `baidu` | ✅ | ✅ | ✅ | ✅ | Cookie |
+| **阿里云盘** | `aliyun` | ✅ | ✅ | ✅ | ✅ | refresh_token / access_token / Cookie |
+| 123 云盘 | `pan123` | ✅ | ✅ | ✅ | ✅ | Token / Cookie |
+| 115 网盘 | `pan115` | ✅ | ✅ | ✅ | ✅ | Cookie |
+| 迅雷云盘 | `xunlei` | ✅ | ✅ | ✅ | ✅ | Cookie |
+| **天翼云盘（189）** | `aligo` | ✅ | ❌ | ✅ | ✅ | Cookie |
+| 中国移动云盘（139） | `c139` | ✅ | ✅ | ✅ | ✅ | Cookie |
+| 蓝奏云 | `lanzou` | ✅ | ❌ | ❌ | ✅ | 免登录 |
+| 蓝奏云优享版 | `ilanzou` | ✅ | ❌ | ❌ | ✅ | 免登录 |
+| 光鸭云盘 | `guangya` | ✅ | ✅ | ✅ | ✅ | Token / Cookie |
+| **任意 HTTP 直链** | `direct` | ✅ | ❌ | ❌ | ✅ | 免登录 |
+| OpenList 桥 | `openlist` | ❌ | ❌ | ✅ | ✅ | 服务地址 + Token |
+| WebDAV | `webdav` | ❌ | ❌ | ✅ | ✅ | 地址 + 账号密码 |
+
+加粗的三项是本批新增的。原有 12 个网盘的 ID、能力声明与行为保持不变；
+`direct` 追加在列表末尾，`aliyun` 放在百度之后、`aligo` 放在 UC 之后，仅影响展示顺序。
+
+## 二、新增项说明
+
+### 阿里云盘 `aliyun`
+
+- 协议来源：阿里云盘开放平台分享接口（`/v2/share_link/get_by_anonymous`、`/v2/share_link/get_share_token`、`/v2/file/list`、`/v2/file/copy`）
+  与网页端接口（`/adrive/v2/file/list_by_share`、`/v2/file/get_share_link_download_url`、`/adrive/v3/share_link/get_share_by_anonymous`）。
+- 分享解析：`https://alipan.com/s/xxxx` 与 `https://www.aliyundrive.com/s/xxxx` 都可识别；提取码是 4 位字母数字，
+  会从分享文案的「提取码: xxxx」或链接上的 `?code=xxxx` 自动读取。
+- 下载：用分享令牌取 15 分钟有效的直链，下载请求带官方 Referer（阿里云盘 CDN 有防盗链）。
+- 转存：读取账号默认 `drive_id` 后逐个 `copy`，失败项会在结果消息里点名。
+- 登录：推荐粘贴浏览器 `Local Storage → token` 里的 `refresh_token`，程序自动换 `access_token` 并缓存到过期前 5 分钟。
+- 已知限制：阿里云盘对分享直链有频控（单用户 10 秒内约 150 次），批量解析大分享时可能需要降低并发；
+  分享者若关闭「在线下载」，直链接口会明确报错，需要先转存到自己网盘。
+
+### 天翼云盘 `aligo`
+
+- 协议来源：`cloud.189.cn` 的开放接口（`getShareInfoByCodeV2.action`、`listShareDir.action`、`listFiles.action`、`getFileInfo.action`）。
+- 分享解析：`https://cloud.189.cn/web/share?code=xxxx` 与短链 `https://cloud.189.cn/t/xxxx` 都可识别。
+  这里的 `code` 是分享主键，不是提取码；提取码走 `?pwd=` 或文案里的「提取码: xxxx」，提交时放在表单 `accessCode` 字段。
+- 已知限制：
+  - 天翼云盘的分享与个人盘直链都做了会话/防盗链校验，**未登录账号时通常只能浏览目录**，取直链会提示需要登录；
+  - 一键转存需要额外的风控参数，暂未实现（`saveShare` 能力为 `false`，调用时会给出明确提示而不是静默失败）。
+
+### 通用直链 `direct`
+
+- 解析任意 http(s) 链接：先 HEAD，被拒则用 `Range: bytes=0-2047` 探测，拿到真实文件名、总大小、是否支持 Range。
+- 安全边界：只接受 http/https；拒绝链接里携带 `user:pass@`；返回 `text/html` 时判定为网页而不是文件并给出提示。
+- 兜底规则：`/api/share/parse` 遇到「识别不出是哪家网盘、但确实是 http(s) 地址」的情况会自动走它，
+  因此以前识别为 `direct`/`video`/`unknown` 的链接现在能真正解析出真实文件名与大小。
+- 下载阶段由原有下载引擎负责，直链能力（断点续传、多线程 Range）与之前一致。
+
+## 三、测试方式
+
+- 单元测试：`packages/core/tests/adapters.test.ts`，用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、注册表。
+- 下载套件：`scripts/test-downloads-suite.cjs` 新增 7 个用例，通过 `setHttpContext` 把阿里云盘 / 天翼云盘 API 映射到本机 mock。
+- 全部测试用例使用合成数据（假 share_id、假 token、随机生成的二进制文件），**不需要也不允许使用真实账号**。
