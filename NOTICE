@@ -36,3 +36,9 @@ Attribution & Acknowledgements
 
 5. MCP Model Context Protocol TypeScript SDK
    - License: MIT
+
+6. rclone
+   - Repository: https://github.com/rclone/rclone
+   - License: MIT
+   - HttpClient pacing/retry design (per-scope minimum interval, Retry-After handling,
+     exponential backoff with jitter) draws on rclone's lib/pacer architecture.
