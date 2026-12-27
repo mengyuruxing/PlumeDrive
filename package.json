@@ -23,7 +23,7 @@
     "pe-library": "0.4.1",
     "resedit": "1.7.2",
     "tsx": "latest",
-    "typescript": "^5.9.0",
+    "typescript": "^7.1.2",
     "vitest": "latest"
   },
   "engines": {

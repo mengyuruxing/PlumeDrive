@@ -14,6 +14,6 @@
     "@types/node": "^24.0.0",
     "electron": "latest",
     "electron-builder": "latest",
-    "typescript": "^5.9.0"
+    "typescript": "^7.1.2"
   }
 }
