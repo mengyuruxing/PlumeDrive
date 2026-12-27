@@ -49,6 +49,7 @@
 - 分享解析：`https://cloud.189.cn/web/share?code=xxxx` 与短链 `https://cloud.189.cn/t/xxxx` 都可识别。
   这里的 `code` 是分享主键，不是提取码；提取码走 `?pwd=` 或文案里的「提取码: xxxx」，提交时放在表单 `accessCode` 字段。
 - 个人盘：登录后可浏览目录并通过 `getFileInfo.action` 的顶层 `downloadUrl` 取直链（兼容 `fileDownloadUrl`，`//` 开头自动补 `https:`）；分享解析与目录请求在账号已登录且账号确属天翼云盘时会携带 Cookie，支持需要登录的风控分享（跨网盘账号会被服务端拒绝，适配器也不会外发其它网盘 Cookie）。
+- 下载链接：分享下载（`getShareDownloadLinks`）只有在目标 URL 的主机属于 `189.cn` / `*.189.cn` 时才附加登录 Cookie，第三方 CDN 主机不会收到 Cookie，且复用 `accountCookie()` 的 provider 校验；个人盘下载沿用 `getFileInfo.action` 返回的地址并附登录 Cookie（如真机确认 CDN 无需 Cookie，可再收紧）。
 - 登录校验：先检查 HTTP 状态；有 `res_code` 时必须为 0；同时兼容真实成功响应不带 `res_code` 但带 `loginName` 等登录标识且无错误字段的情况（待真机确认）；HTTP 400 等错误响应里的业务错误（提取码错误/分享不存在）优先按业务错误码返回。
 - 已知限制：
   - 天翼云盘分享文件直接下载需要网页端会话/风控参数，当前**不支持分享直接下载**（`directLocalDownload: false`）：会给出「请先转存到自己网盘」的明确提示，不会错误调用个人盘接口；
@@ -59,7 +60,8 @@
 
 - 解析任意 http(s) 链接：先 HEAD，被拒则用 `Range: bytes=0-2047` 探测，拿到真实文件名、总大小、是否支持 Range；探测响应体采用流式读取，最多读取 2KB 后立即取消，不会把整个文件读进内存。
 - 安全边界：只接受 http/https；拒绝链接里携带 `user:pass@`；HEAD/GET 返回 `text/html`（或响应体实际是 HTML）都判定为网页而不是文件并给出提示；**默认拒绝本机 / 内网 / 链路本地 / 云元数据地址与 IPv4-mapped IPv6 形式**，并逐跳校验重定向；解析接口、`/api/download/url`、直链分享下载与下载器都执行同一套限制。如确实需要下载 NAS 内网直链，可在「扩展与设置」开启「允许直链访问内网地址」（`AppSettings.allowPrivateDirect`）。
-- 协议保留：`http://` 直链不会被强制升级为 `https://`，纯 URL 的中文路径不会被截断。
+- 已知残余风险：主机名只做**字面量**校验，不做 DNS 解析后校验，因此通过 DNS 名称解析到 `127.0.0.1` / 内网（如 `127.0.0.1.sslip.io`、`localtest.me`、DNS rebinding）仍可能绕过；本地 API 仍应只监听回环地址并校验 Host，不要直接暴露到公网。
+- 协议保留：`http://` 直链不会被强制升级为 `https://`；URL 路径/查询串内部的中文与中文标点（如 `文件（终版）.zip`、`报告，2026.pdf`、`下载?a=你好，世界`）都会保留，只清理 URL 外侧的说明性文字和标点（如 `a.zip，请下载`、`a.zip。谢谢`）。
 - 兜底规则：`/api/share/parse` 遇到「识别不出是哪家网盘、但确实是 http(s) 地址」的情况会自动走它，
   因此以前识别为 `direct`/`video`/`unknown` 的链接现在能真正解析出真实文件名与大小。
 - 下载阶段由原有下载引擎负责，直链能力（断点续传、多线程 Range）与之前一致。
@@ -73,7 +75,7 @@
   - 文件下载：`GET https://drive.usercontent.google.com/download?id=<fileId>&export=download&confirm=t`；
   - Google 原生文档：`docs.google.com/<document|spreadsheets|presentation>/d/<id>` 自动导出为 docx / xlsx / pptx。
 - 链接识别：`drive.google.com/file/d/...`、`drive.google.com/drive/folders/...`、`drive.google.com/open?id=...`、`docs.google.com/...`。
-- 错误边界：文件夹页面缺少 `_DRIVE_ivd`、JSON 损坏或条目格式完全不符时抛 `GDRIVE_PARSE_FAILED` 并提示可能改版/被反爬，只有合法的空数组才会返回空列表；`open?id=` 会先探测文件夹页面，若为空数组再用下载端点强证据判断是否其实是单文件，避免文件被误判为空文件夹（真机行为待确认）。
+- 错误边界：文件夹页面缺少 `_DRIVE_ivd`、JSON 损坏或条目格式完全不符时抛 `GDRIVE_PARSE_FAILED` 并提示可能改版/被反爬，只有合法的空数组才会返回空列表；`open?id=` 会先探测文件夹页面，若为空数组：非 zip 的文件强证据（HEAD 的 Content-Disposition/Length）改判为单文件；若下载端点返回 zip（Google 打包文件夹也会返回 zip），会再看 `/file/d/<id>/view` 页面，明确是文件页才改判单文件，否则保留空文件夹并给出 `warnings` 提示（真机下载端点行为待确认）。HEAD 不可用但查看页有标题且无文件夹标记时按单文件处理。
 - 能力：`parseShare` / `getDownloadLink` / `directLocalDownload` 为真，`saveShare` / `listOwnFiles` 为假。
 - 已知限制：只支持「知道链接的任何人」可查看的公开分享；私有或仅限组织内的链接会提示需要登录；
   大文件可能触发 Google 病毒扫描确认页；文件夹列表依赖页面内嵌数据，Google 改版时可能失效（会给出明确错误而不是假列表）。
@@ -94,9 +96,9 @@
 
 ## 三、测试方式
 
-- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts` 等共 108 条（含审查与复查修复回归），
+- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts` 等共 115 条（含上游限流退避/过期换链、审查、复查与最终复核修复回归），
   用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、链接识别与注册表。
-- 下载套件：`scripts/test-downloads-suite.cjs` 共 32 个隔离下载用例（含阿里云盘 / 天翼云盘 / Google Drive / OneDrive / 通用直链新增网盘用例与默认拒绝内网/跨账号保护用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
+- 下载套件：`scripts/test-downloads-suite.cjs` 共 33 个隔离下载用例（含阿里云盘 / 天翼云盘 / Google Drive / OneDrive / 通用直链新增网盘用例与默认拒绝内网/跨账号/不存在账号保护用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
   Google Drive / OneDrive 的公网 API 映射到本机 mock；其中 OneDrive 用例完整走通「短链解析 → 子目录 → 下载到本地 → SHA-256 校验」。
 - 全部测试用例使用合成数据（假 share_id、假 token、随机生成的二进制文件），**不需要也不允许使用真实账号**。
 - 依赖安装：`pnpm-workspace.yaml` 使用 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`

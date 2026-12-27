@@ -89,9 +89,9 @@ node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```bash
 pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
 pnpm typecheck          # 全仓 TypeScript 类型检查
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、限流退避与过期换链、新增网盘适配器契约与安全回归等（108 项）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、限流退避与过期换链、新增网盘适配器契约与安全回归等（115 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
-pnpm test:downloads     # 自动先打包内核，再跑 32 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
+pnpm test:downloads     # 自动先打包内核，再跑 33 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```
 
 `pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，阿里云盘（分享解析 + 提取码 + 子目录 + 下载 + 转存 + 账号校验 + Cookie 粘贴登录 + 默认 targetDir=0 归一化）、天翼云盘（分享码/提取码 + 登录风控 + 分享下载明确提示）、Google Drive（文件夹解析 + 子目录 + 单文件 HEAD 元数据）、OneDrive（1drv.ms 短链 + 子目录 + 下载校验）与通用直链的离线合成 mock，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
@@ -104,7 +104,7 @@ pnpm test:downloads     # 自动先打包内核，再跑 32 项隔离下载全�
 
 - **凭证本地加密**：账号 Cookie / Token 使用 AES-256-GCM 加密存储在本地数据目录（桌面版优先使用系统 `safeStorage`），绝不上传第三方服务器；界面与日志只展示脱敏掩码。
 - **仅监听本机回环地址**：默认服务绑定 `127.0.0.1` 并校验 Host 头防 DNS Rebinding；MCP 端口可选 Bearer Token 保护。
-- **通用直链默认拒绝内网地址**：直链解析与下载（含 `/api/download/url`、MCP `download_direct`、直链分享下载与下载器逐跳重定向）默认拒绝 `127.0.0.1`、局域网、链路本地、云元数据地址以及 `[::ffff:7f00:1]` 这类 IPv4-mapped IPv6 形式；只有手动在「扩展与设置」开启「允许直链访问内网地址」后才放行 NAS / 本机地址。探测响应体最多读取 2KB 即取消，网页（HTML）一律不会被当作文件。
+- **通用直链默认拒绝内网地址**：直链解析与下载（含 `/api/download/url`、MCP `download_direct`、直链分享下载与下载器逐跳重定向）默认拒绝 `127.0.0.1`、局域网、链路本地、云元数据地址以及 `[::ffff:7f00:1]` 这类 IPv4-mapped IPv6 形式；只有手动在「扩展与设置」开启「允许直链访问内网地址」后才放行 NAS / 本机地址。探测响应体最多读取 2KB 即取消，网页（HTML）一律不会被当作文件。主机名只做字面量校验、不做 DNS 解析，DNS 指向内网（如 `127.0.0.1.sslip.io` / rebinding）仍是已知残余风险，请保持本地服务只监听回环地址。
 - **不破解限速与会员权益**：本项目不提供加速下载或突破转存/空间限制的能力。非会员网盘限速、分享下载配额等规则由网盘官方决定，工具仅在你自己账号的合法权限内代替手工操作。
 - **账号风控风险**：非官方 Cookie/API 调用存在触发网盘风控的可能（尤其百度网盘，云析官方也明确提示不建议用于百度）。请优先使用官方 OAuth/Open API 驱动（如 115 Open、123 Open、OpenList 官方驱动），并仅下载你有权下载的内容。
 

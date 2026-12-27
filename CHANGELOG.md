@@ -30,6 +30,9 @@
 - **复查修复：阿里云盘转存中途 token 过期**：批量转存在某项遇到 401 时只刷新一次 token 并重试当前项，不再重跑整批导致已成功文件被重复 copy 与 `savedCount` 多计；普通 Cookie 串不再被误当成裸 refresh_token 请求刷新；传入其它网盘账号时不使用其凭证。
 - **复查修复：跨网盘 `parseShare` 账号隔离**：服务端校验 `accountId` 对应账号的 provider 必须与分享 provider 一致，否则返回 `ACCOUNT_PROVIDER_MISMATCH`；天翼云盘适配器只会携带属于天翼云盘自己的 Cookie。
 - **复查修复：天翼与 Google Drive 兼容边界**：天翼 `validateAccount` 在 HTTP 200 且无错误字段时兼容「成功响应不带 `res_code` 但带 `loginName`」的响应（待真机确认），HTTP 400 等响应里的提取码错误/分享失效优先按业务错误返回；Google Drive `open?id=` 在文件夹页面返回空数组时，若下载端点给出强文件证据则改判为单文件，否则保留空文件夹；`stripToShareUrl` 对纯 URL 后紧跟中文标点/说明（如 `a.zip，请下载`）也能正确清理。
+- **最终复核修复：链接识别中文标点回归**：不再一遇到中文标点就截断 URL，`报告，2026.pdf`、`文件（终版）.zip`、`下载?a=你好，世界` 等 URL 路径/查询串内部的合法中文字符与中文标点完整保留；只在 URL 外侧的说明文本（如 `，请下载`、`。谢谢`、直接紧跟的 `提取码:1234`）出现且不属于文件名/路径段时清理；中文标点连接的多条 URL 仍能拆成两条。
+- **最终复核修复：Google Drive `open?id=` 空文件夹边界**：文件夹页面返回合法空数组时，下载端点返回 `application/zip`（Google 打包文件夹也会返回 zip）不再直接判成单文件；会再看 `/file/d/<id>/view`，明确是文件页才改判，否则保留空文件夹并给出 `warnings` 提示（真机行为待确认）。HEAD 不可用但查看页有标题且无文件夹标记时按单文件处理，避免文件静默变空文件夹。
+- **最终复核修复：下载 Cookie 与账号校验加固**：天翼云盘分享下载链接只在目标主机属于 `189.cn` / `*.189.cn` 时附加 Cookie（`getShareDownloadLinks` 复用 `accountCookie()` 的 provider 校验）；`parseShare` 传入不存在的 `accountId` 不再静默按匿名解析，返回 `ACCOUNT_NOT_FOUND`。
 - **构建与测试流程**：新增 `pnpm build:bundle`；`pnpm test:downloads` 自动先打包内核再运行，干净检出可直接跑；`package.json` 增加 `engines.pnpm >= 10.26`；README / CONTRIBUTING 的 pnpm 版本与测试数量同步更新。
 - **pnpm 12 构建脚本审批配置失效**：`pnpm-workspace.yaml` 里的旧 `onlyBuiltDependencies` 列表在 pnpm 12 不再生效，`pnpm install` / `pnpm check` 的依赖校验会报 `ERR_PNPM_IGNORED_BUILDS`（electron-winstaller、esbuild）。已改为 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`，现在 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 都可直接运行，无需 `--config.verify-deps-before-run=false`。
 - **单文件内核与下载套件测到旧内核**：实测 esbuild 0.28.2 默认构建已会把 `import("./quark.js")` 等适配器内联进单文件，`packages: "bundle"` 仅作为显式保险保留（避免后续 esbuild 配置改动导致适配器丢失）；此前源码修复「测不出来」的真正原因是 `scripts/test-downloads-suite.cjs` 优先使用了 `release/` 里的旧便携包快照。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
@@ -41,8 +44,8 @@
 ### 验证记录
 
 - `pnpm --filter @plumedrive/core typecheck`、`pnpm --filter @plumedrive/web typecheck`、`pnpm --filter @plumedrive/desktop typecheck` 通过。
-- `pnpm --filter @plumedrive/core test` 108/108（新增复查回归：下载器内网/IPv4-mapped 拦截、阿里云批量转存中途 401 不重复、跨网盘凭证隔离、天翼无 res_code 兼容与 400 业务错误、GDrive open?id= 空数组强证据、纯 URL 中文标点清理等）。
-- `pnpm test:downloads` 32/32（新增默认 `allowPrivateDirect=false` 下拒绝本机/内网/IPv4-mapped 下载与解析、跨网盘账号拒绝等用例）。
+- `pnpm --filter @plumedrive/core test` 115/115（含上游限流退避/过期换链新增用例与最终复核回归：URL 内部中文标点保留、外侧说明清理与多 URL 拆分、GDrive 空文件夹 zip 边界与查看页文件识别、天翼下载 Cookie 域名限制、跨网盘账号不外发 Cookie 等）。
+- `pnpm test:downloads` 33/33（新增不存在的 `accountId` 返回 `ACCOUNT_NOT_FOUND` 用例；保留此前默认 `allowPrivateDirect=false` 拒绝内网/IPv4-mapped、跨网盘账号拒绝等用例）。
 - `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 无需额外参数直接通过。
 - 全部测试数据为合成 mock，未使用任何真实账号、Cookie、Token 或用户数据。
 
