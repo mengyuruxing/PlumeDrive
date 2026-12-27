@@ -240,6 +240,8 @@ const FALLBACK_PROVIDERS: Record<string, Omit<ProviderInfo, "provider">> = {
   pan123: { shortName: "123云盘", loginUrl: "https://www.123pan.com/", cookieDomains: [".123pan.com", ".123865.com", ".123912.com"], cookieSuccessKeys: ["authorToken"] },
   pan115: { shortName: "115网盘", loginUrl: "https://115.com/", cookieDomains: [".115.com"], cookieSuccessKeys: ["UID", "SEID"] },
   baidu: { shortName: "百度网盘", loginUrl: "https://pan.baidu.com/", cookieDomains: [".baidu.com"], cookieSuccessKeys: ["BDUSS"] },
+  aliyun: { shortName: "阿里云盘", loginUrl: "https://www.alipan.com/", cookieDomains: [".aliyundrive.com", ".alipan.com"], cookieSuccessKeys: ["token", "refresh_token"] },
+  aligo: { shortName: "天翼云盘", loginUrl: "https://cloud.189.cn/web/login.html", cookieDomains: [".189.cn"], cookieSuccessKeys: ["COOKIE_LOGIN_USER", "JSESSIONID"] },
   xunlei: { shortName: "迅雷云盘", loginUrl: "https://pan.xunlei.com/", cookieDomains: [".xunlei.com"], cookieSuccessKeys: ["sessionid", "uid"] },
   c139: { shortName: "移动云盘", loginUrl: "https://yun.139.com/", cookieDomains: [".139.com"], cookieSuccessKeys: ["Os_SSo_Sid", "RMKEY", "authorization"] },
   lanzou: { shortName: "蓝奏云", loginUrl: "https://up.woozooo.com/", cookieDomains: [".woozooo.com", ".lanzou.com"], cookieSuccessKeys: ["phpdisk_info"] },

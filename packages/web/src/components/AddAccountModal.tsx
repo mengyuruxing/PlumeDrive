@@ -45,6 +45,8 @@ const COOKIE_PLACEHOLDER: Partial<Record<ProviderId, string>> = {
   lanzou: "phpdisk_info=...; yhAPPSESSID=...",
   ilanzou: "sso_token=...; PHPSESSID=...",
   guangya: "token=...; session=...; uid=...",
+  aliyun: "refresh_token=...（或整段 token JSON）",
+  aligo: "COOKIE_LOGIN_USER=...; JSESSIONID=...",
 };
 
 const COOKIE_KEYS: Partial<Record<ProviderId, string>> = {
@@ -58,6 +60,8 @@ const COOKIE_KEYS: Partial<Record<ProviderId, string>> = {
   lanzou: "phpdisk_info",
   ilanzou: "sso_token",
   guangya: "token / session",
+  aliyun: "refresh_token / access_token",
+  aligo: "COOKIE_LOGIN_USER / JSESSIONID",
 };
 
 function methodLabel(m: AuthKind): string {

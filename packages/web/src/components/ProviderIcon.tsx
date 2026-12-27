@@ -1,5 +1,5 @@
 /**
- * 网盘品牌图标：圆角方形渐变底 + 手绘 SVG 标识（12 个 Provider 全覆盖）
+ * 网盘品牌图标：圆角方形渐变底 + 手绘 SVG 标识（15 个 Provider 全覆盖）
  * License: AGPL-3.0-or-later
  */
 import { useId } from "react";
@@ -119,6 +119,37 @@ const BRANDS: Record<string, Brand> = {
         <circle cx="25.6" cy="21.4" r="7.8" fill="#fff" />
         <path d="M32.6 20.2 39 22.6l-6.6 2.8z" fill="#ffe08a" />
         <circle cx="27.8" cy="19.8" r="1.55" fill="#f59e0b" />
+      </g>
+    ),
+  },
+  aliyun: {
+    from: "#a78bfa",
+    to: "#5b21b6",
+    glyph: (
+      <g>
+        <path d="M24 12.4 34.4 30.6H13.6L24 12.4z" fill="#fff" opacity="0.95" />
+        <path d="M17.2 34.4h13.6" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+      </g>
+    ),
+  },
+  aligo: {
+    from: "#fb7185",
+    to: "#be123c",
+    glyph: (
+      <g>
+        <path d="M24 10.8c4.6 4.2 6.9 8.6 6.9 13.2 0 4.6-2.3 9-6.9 13.2-4.6-4.2-6.9-8.6-6.9-13.2 0-4.6 2.3-9 6.9-13.2z" fill="#fff" />
+        <path d="M24 17.6v17.2" fill="none" stroke="#be123c" strokeWidth="2.2" strokeLinecap="round" opacity="0.6" />
+      </g>
+    ),
+  },
+  direct: {
+    from: "#38bdf8",
+    to: "#0369a1",
+    glyph: (
+      <g fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M18.6 29.4a5.6 5.6 0 0 1 0-11.2h3.2" strokeWidth="2.8" />
+        <path d="M29.4 18.2a5.6 5.6 0 0 1 0 11.2h-3.2" strokeWidth="2.8" />
+        <path d="M19.6 24h8.8" strokeWidth="2.8" />
       </g>
     ),
   },
