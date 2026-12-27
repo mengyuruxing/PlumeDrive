@@ -6,6 +6,8 @@ overrides:
   semver@>=7.0.0 <7.8.6: 7.8.6
   minimatch@>=7.0.0 <11.0.8: 11.0.27
 
+# pnpm 12 的构建脚本审批改为 allowBuilds 映射（旧的 onlyBuiltDependencies 列表已不再生效）：
+# 显式放行确实需要执行安装脚本的依赖，其余未列出的依赖默认不执行构建，pnpm install / pnpm check 不再报 ERR_PNPM_IGNORED_BUILDS。
 allowBuilds:
   electron: true
   esbuild: true
