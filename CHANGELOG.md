@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-27
+
+### 版本号
+
+- 版本号统一升级到 **0.3.2**：根 / core / desktop / web `package.json`、`DEFAULT_VERSION`、MCP server version、Web 端回退版本（`ToolsPage` / `preview` / `store`）、侧边栏品牌版本胶囊（改绑真实 `version`）与 README / ROADMAP 构建产物示例、当前状态说明。
+
+### 修复
+
+- **侧边栏版本胶囊不再硬编码 `v0.1`**（v0.3.1 升级实测截图发现）：`packages/web/src/components/Sidebar.tsx` 改为从 `useApp()` 解构 store 的真实 `version`，通过新增的纯函数 `formatVersionPill`（`packages/web/src/version-label.ts`，去除已有 `v` 前缀后统一加单个 `v`，空值回退 `0.0.0`）渲染为 `<span className="version-pill">{formatVersionPill(version)}</span>`，此后随真实版本自动更新，无需手动改字符串。
+- **便携打包暂存目录重命名遇瞬时占用自动重试与清理 `.stage`**（v0.3.1 打包时偶发 `EPERM`）：`scripts/build-portable.mjs` 末尾将 `stagingDir`（`.stage-*`）改名为 `PlumeDrive` 时，对 Windows Defender / 搜索索引短暂占用句柄导致的 `EPERM` / `EACCES` / `EBUSY` 做最多 **10 次尝试（9 次重试）**，采用 `500ms` 起线性递增退避（封顶 `3000ms`，累计退避最长约 `19.5` 秒，纯 Node `Atomics.wait` 同步等待不额外拉起 PowerShell）；重试期间保留本次 `stagingDir` 内容以便重试真正成功；若全部重试仍失败，自动清理输出目录下的 `.stage-*` 暂存目录后再抛出带原始原因的明确错误。每次开始暂存构建前也会自动清理当前输出目录下此前遗留的 `.stage-*` 目录。非占用类错误（如路径非法）不重试立即失败并清理 `.stage`。
+
+### 测试
+
+- 新增 `packages/core/tests/sidebar-version.test.ts`（3 条离线单测，纳入 `pnpm test` / `pnpm check`）：① `formatVersionPill` 的 `v` 前缀规范化与空值回退；② `Sidebar` 从 `useApp()` 解构 `version` 并渲染 `formatVersionPill(version)`、store 提供 `version` 字段、源码不含硬编码 `v0.1` 胶囊；③ **版本一致性守卫**：动态读取根 `package.json` 的 `version`，断言 `DEFAULT_VERSION`、MCP server `version`、`preview.ts` / `store.tsx` / `ToolsPage.tsx` 回退版本以及 `README.md` ZIP 示例全部与根版本一致（防止今后升级漏改某一处）。
+- 核心单元测试总数由 117 项增至 **120 项**，README / CONTRIBUTING / ROADMAP / `docs/providers.md` 测试计数同步更新。
+
+### 验证记录
+
+- 环境：Windows 11 x64（10.0.26100）、Node.js v24.22.3、pnpm 12.8.1；`pnpm install --frozen-lockfile`（锁文件零改动）、`pnpm check`（全仓 typecheck + 核心单测 **120/120**）、`pnpm test:downloads`（**33/33**）与 `pnpm build`（web + `dist-bundle` + desktop `tsc`）均退出码 0 通过。
+- `build-portable.mjs` 重命名重试/清理故障注入实测（用 `--import` 预加载仅在测试子进程内 monkey-patch `fs.renameSync` 的指定暂存目录改名调用，不改仓库源码）：
+  - 瞬时故障场景（注入连续 3 次 `EPERM`，并预置一个遗留 `.stage-orphan-leftover` 目录）：构建退出码 **0**，重命名共调用 **4 次**（`EPERM ×3` 后 `OK`），前两次重试间隔实测 **511ms / 1012ms**（符合 500ms→1000ms 退避），预置的旧 `.stage` 在启动时被自动清扫，构建成功后 `.stage` 目录剩余 **0**，产出 `package.json` 版本 `0.3.2`。
+  - 持续故障场景（一直返回 `EPERM`）：构建按预期失败（退出码 **1**），重命名恰好尝试 **10 次**（9 次重试），首/第三次间隔实测 **515ms / 1506ms**，总退避跨度实测 **19,577ms**（约 19.6s，与理论 19.5s 一致），失败后 `.stage-*` 目录剩余 **0**、未残留半成品 `PlumeDrive` 目录，报错包含「已重试 10 次并清理 .stage 目录」。测试临时目录已全部清理。
+- 正式便携包（干净未注入进程执行 `node scripts/build-portable.mjs --out release/v0.3.2`）产出 `PlumeDrive-0.3.2-Windows-x64-Portable.zip`（159,600,757 字节，约 152.21 MiB），同目录 `SHA256SUMS.txt` 记录 SHA-256 `bd80ca3d8a645dcaee43d2e02bfc3c380379154bbc53b69ce73fd9ffe31bb0b1`，`sha256sum -c`、`certutil -hashfile` 与 `Get-FileHash` 核对一致。
+- 包内验证（对 ZIP 用 `extractZip` 解压到临时目录实测，测后已全部清理）：`resources/app/package.json` `version` 为 `0.3.2`，`PlumeDrive.exe` PE 版本 `0.3.2`（原始 `0.3.2.0`）；ZIP / staging / `dist-bundle` 三者 `core-dist/index.js` 的 SHA-256 完全一致（`62831315…`）；前端产物含 4 处 `0.3.2`、0 处 `0.3.1`、`version-pill` 附近无 `v0.1`。
+- 包内 bundle 与真实程序运行验证：不传 `appVersion` 启动包内 bundle（走 `DEFAULT_VERSION`）时 `/health` 与 `/api/overview` 均为 `0.3.2`、17 个 provider 全加载、MCP `serverInfo.version = "0.3.2"`（14 个工具）、`smoke-api.mjs` 通过；从解压后的 ZIP 以独立 `--plume-user-data-dir` 启动真实 `PlumeDrive.exe`，`/health`、`/api/overview`、MCP `serverInfo.version` 均为 `0.3.2`（14 个工具、`smoke-api` 通过、更新器 `mode = "portable"`），并通过 CDP 读取真实 DOM 确认侧边栏 `.version-pill` 文本为 **`v0.3.2`**（截图存于 `release/v0.3.2/logs/sidebar-v032.png`）；用包内 bundle（不重新打包）运行下载套件 **33/33 通过**。
+
 ## [0.3.1] - 2026-12-27
 
 ### 版本号
