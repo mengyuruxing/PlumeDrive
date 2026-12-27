@@ -60,6 +60,11 @@ execSync("pnpm --filter @plumedrive/web build", { stdio: "inherit", cwd: root })
 execSync("pnpm --filter @plumedrive/desktop build", { stdio: "inherit", cwd: root });
 
 fs.mkdirSync(outRoot, { recursive: true });
+// 自动清理此前失败/中断遗留的 .stage-* 暂存目录（只清理当前输出目录下的暂存目录）
+for (const name of fs.readdirSync(outRoot)) {
+  if (!name.startsWith(".stage-")) continue;
+  try { fs.rmSync(path.join(outRoot, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore */ }
+}
 if (isDefaultRelease) {
   // 清理历史遗留的旧命名便携目录，避免误点旧图标版本（仅默认 release 目录执行）
   try { fs.rmSync(path.join(outRoot, "PlumeDrive-Portable"), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* ignore */ }
@@ -106,7 +111,37 @@ if (fs.existsSync(stagingNamed)) {
   }
   if (!removed) throw new Error(`无法清理旧输出目录（可能有进程正在运行）：${stagingNamed}`);
 }
-fs.renameSync(stagingDir, stagingNamed);
+// Windows Defender / 搜索索引在批量复制大目录后可能短暂占用句柄导致 renameSync 偶发 EPERM/EACCES/EBUSY。
+// 重试期间保留本次 stagingDir 内容（删掉就没有可改名的暂存目录了）并做线性递增退避；
+// 若全部重试仍失败，清理输出目录下的 .stage-* 暂存目录后再抛错，避免遗留孤儿 .stage 目录。
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+const renameMaxAttempts = 10; // 共尝试 10 次（最多 9 次重试），退避合计最长约 19.5 秒
+let renamed = false;
+let lastRenameErr = null;
+for (let attempt = 1; attempt <= renameMaxAttempts; attempt++) {
+  try {
+    fs.renameSync(stagingDir, stagingNamed);
+    renamed = true;
+    break;
+  } catch (err) {
+    lastRenameErr = err;
+    const code = String(err?.code || "");
+    const transient = code === "EPERM" || code === "EACCES" || code === "EBUSY";
+    if (!transient || attempt === renameMaxAttempts) break;
+    const delayMs = Math.min(3000, 500 * attempt);
+    console.warn(`[Portable] 暂存目录重命名遇到 ${code}（第 ${attempt}/${renameMaxAttempts - 1} 次重试），${delayMs}ms 后重试…`);
+    sleepSync(delayMs);
+  }
+}
+if (!renamed) {
+  for (const name of fs.readdirSync(outRoot)) {
+    if (!name.startsWith(".stage-")) continue;
+    try { fs.rmSync(path.join(outRoot, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore */ }
+  }
+  throw new Error(`暂存目录重命名失败（已重试 ${renameMaxAttempts} 次并清理 .stage 目录）：${lastRenameErr?.message || lastRenameErr}`);
+}
 
 // 将「羽锋」图标与版本信息写进 PlumeDrive.exe PE 资源（纯 JS 离线完成，不依赖 rcedit / winCodeSign）
 console.log("[Portable] 2.5/4 嵌入 exe 图标与版本信息…");

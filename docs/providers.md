@@ -96,7 +96,7 @@
 
 ## 三、测试方式
 
-- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts` 等共 117 条（含上游限流退避/过期换链、更新下载进度上报与慢网总预算、审查、复查与最终复核修复回归），
+- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts` 等共 120 条（含上游限流退避/过期换链、更新下载进度上报与慢网总预算、侧边栏版本胶囊与版本一致性守卫、审查、复查与最终复核修复回归），
   用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、链接识别与注册表。
 - 下载套件：`scripts/test-downloads-suite.cjs` 共 33 个隔离下载用例（含阿里云盘 / 天翼云盘 / Google Drive / OneDrive / 通用直链新增网盘用例与默认拒绝内网/跨账号/不存在账号保护用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
   Google Drive / OneDrive 的公网 API 映射到本机 mock；其中 OneDrive 用例完整走通「短链解析 → 子目录 → 下载到本地 → SHA-256 校验」。

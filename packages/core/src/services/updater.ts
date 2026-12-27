@@ -29,7 +29,7 @@ export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases
 export const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
 export const CHECK_CACHE_MS = 10 * 60 * 1000;
 /** 与根 package.json 同步的默认版本号（独立 core / CLI 未传入 appVersion 时使用） */
-export const DEFAULT_VERSION = "0.3.1";
+export const DEFAULT_VERSION = "0.3.2";
 
 // 内置实测可用的 GitHub 加速镜像前缀（2026-12 实测 gh-proxy.com / ghproxy.net 支持元数据与分片下载）；
 // 镜像只作为第三方传输通道，下载内容一律强校验可信 SHA-256，镜像本身不被信任。

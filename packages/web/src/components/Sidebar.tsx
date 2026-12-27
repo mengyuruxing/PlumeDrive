@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useApp, type PageId } from "../store";
 import { cn, copyText, getDesktop } from "../utils";
+import { formatVersionPill } from "../version-label";
 import { BrandLogo } from "./BrandLogo";
 
 interface NavDef {
@@ -53,6 +54,7 @@ export function Sidebar() {
     backendOnline,
     toast,
     saveSettings,
+    version,
   } = useApp();
 
   const [editingDir, setEditingDir] = useState(false);
@@ -132,7 +134,7 @@ export function Sidebar() {
         <div style={{ minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span className="sidebar-brand-title">PlumeDrive</span>
-            <span className="version-pill">v0.1</span>
+            <span className="version-pill">{formatVersionPill(version)}</span>
           </div>
           <div className="sidebar-brand-sub">云羽 · 多网盘工作台</div>
         </div>
