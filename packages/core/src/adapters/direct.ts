@@ -46,7 +46,8 @@ export function guessFileName(url: string, contentDisposition?: string): string 
   try {
     const u = new URL(url);
     const last = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
-    if (last) return sanitizeName(last);
+    // 结尾是 /download、/getfile 这类「无扩展名的动词路径」时，取不到有意义的文件名
+    if (last && /\.[A-Za-z0-9]{1,8}$/.test(last)) return sanitizeName(last);
   } catch {
     /* 忽略 */
   }
@@ -66,6 +67,11 @@ export function sanitizeName(name: string): string {
 export function normalizeDirectUrl(input: string): string {
   const raw = String(input || "").trim();
   if (!raw) throw new AdapterError("INVALID_URL", "直链不能为空。");
+  // 显式写了 ftp:// / file:// 等其它协议的链接直接拒绝（裸域名才允许自动补 https://）
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(raw);
+  if (scheme && !/^https?$/i.test(scheme[1])) {
+    throw new AdapterError("INVALID_URL", "只支持 http / https 直链。");
+  }
   let u: URL;
   try {
     u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);

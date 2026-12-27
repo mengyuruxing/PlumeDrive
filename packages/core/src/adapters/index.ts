@@ -18,7 +18,8 @@ async function tryLoad(label: string, loader: () => Promise<NetdiskAdapter | und
 
 export function createAdapterRegistrySync(): Map<ProviderId, NetdiskAdapter> {
   const map = new Map<ProviderId, NetdiskAdapter>();
-  for (const ad of [new OpenListAdapter(), new WebDavAdapter()]) map.set(ad.meta.id, ad);
+  // 直链适配器不依赖网络/外部模块，同步注册即可；OpenList / WebDAV 仍保持原来的同步注册顺序
+  for (const ad of [new DirectAdapter(), new OpenListAdapter(), new WebDavAdapter()]) map.set(ad.meta.id, ad);
   return map;
 }
 

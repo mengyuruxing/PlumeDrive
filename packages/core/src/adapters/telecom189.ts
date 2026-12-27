@@ -208,7 +208,9 @@ export class Telecom189Adapter implements NetdiskAdapter {
       return { items: [...folders, ...list], total };
     }
     const text = String(json?.res_message || json?.errorMsg || json?.message || "");
-    if (/提取码|密码|口令|accessCode/i.test(text) || /accessCode/i.test(String(json?.error || ""))) {
+    // 天翼云盘对「缺提取码 / 提取码错误」有文案与 res_code 两套提示，这里都归到提取码错误，
+    // 由调用方根据「本次是否带了提取码」区分「需要提取码」和「提取码错误」。
+    if (/提取码|提取碼|访问码|訪問碼|密码|口令|accessCode|passcode/i.test(text) || /accessCode/i.test(String(json?.error || ""))) {
       throw new AdapterError(passcode ? "SHARE_PWD_WRONG" : "SHARE_PWD_REQUIRED", passcode ? "天翼云盘提取码错误，请核对后重试。" : "该分享需要提取码，请在链接后加上「提取码：xxxx」。");
     }
     throw new AdapterError("TELECOM_LIST_FAIL", messageFor(text, "读取天翼云盘分享目录失败"));
