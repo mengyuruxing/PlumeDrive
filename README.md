@@ -4,7 +4,7 @@
 
 PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面/服务应用：
 - **复刻并升级 PanTools 的多网盘工作台流程**：一个界面统一管理多个网盘、多账号，批量转存、跨账号搜索、链接监控自动转存，内置标准 MCP 服务供 AI 一键调用。
-- **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、阿里云盘、123、115、天翼云盘、139 和彩云、蓝奏云、蓝奏优享版、光鸭等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘；任意 HTTP/HTTPS 文件直链也能自动识别文件名、大小与续传能力后直接下载。
+- **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、阿里云盘、123、115、天翼云盘、139 和彩云、蓝奏云、蓝奏优享版、光鸭、Google Drive、OneDrive 等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘；任意 HTTP/HTTPS 文件直链也能自动识别文件名、大小与续传能力后直接下载。
 - **「不用手动 F12」的登录体验**（Electron 桌面版）：点击「网页登录」弹出网盘**官方登录页**，你在里面扫码或账号登录后，程序自动捕获 Cookie 并通过后端校验加密保存；同时支持**界面内二维码扫码登录**、OAuth 跳转登录与手动 Cookie/Token 粘贴，以及桥接本地 [OpenList](https://github.com/OpenListTeam/OpenList)（把 OpenList 已挂载的 40+ 存储直接接入进来）。
 - **苹果式毛玻璃动态设计**：多层半透明磨砂材质、环境流光、内高光折射边框、细腻颗粒噪点、Apple 风格 Spring 弹簧物理动效与 GSAP 波浪入场，支持深浅双主题与多组极光配色。
 - **在线检查更新与一键更新**：「扩展与设置」页内置版本与在线更新卡片，从 GitHub 官方 Release 检查新版本；Windows 便携版校验 SHA-256 后自动备份并一键替换程序文件、重启完成更新（账号、设置与下载文件保持不变），源码 / Web 模式只给出 `git pull` 指引，绝不覆盖源码目录。
@@ -89,15 +89,16 @@ node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```bash
 pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
 pnpm typecheck          # 全仓 TypeScript 类型检查
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、限流退避与过期换链、新增网盘适配器契约等（51 项）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、限流退避与过期换链、新增网盘适配器契约等（70 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
-pnpm test:downloads     # 25 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
+pnpm test:downloads     # 27 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```
 
-`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，阿里云盘（分享解析 + 提取码 + 子目录 + 下载 + 转存 + 账号校验）、天翼云盘（分享码/提取码）与通用直链的离线合成 mock，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
+`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，阿里云盘（分享解析 + 提取码 + 子目录 + 下载 + 转存 + 账号校验）、天翼云盘（分享码/提取码）、Google Drive（文件夹解析 + 子目录 + 单文件 HEAD 元数据）、OneDrive（1drv.ms 短链 + 子目录 + 下载校验）与通用直链的离线合成 mock，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
 
 > 测试默认使用 `packages/core/dist-bundle` 里刚打包的内核（先跑 `node scripts/bundle-core.mjs`）；设置环境变量 `PLUME_SUITE_USE_PORTABLE=1` 才会改用 `release/` 里便携包的旧副本。
-> 新增网盘的接口在测试中通过 `setHttpContext` 注入 fetch 映射到本机 mock，不会真正访问阿里云盘 / 天翼云盘的服务器，也不需要任何真实账号、Cookie 或 Token。
+> 新增网盘的接口在测试中通过 `setHttpContext` 注入 fetch 映射到本机 mock，不会真正访问阿里云盘 / 天翼云盘 / Google Drive / OneDrive 的服务器，也不需要任何真实账号、Cookie 或 Token。
+> 依赖安装使用 pnpm 12 的 `allowBuilds` 配置（见 `pnpm-workspace.yaml`），直接运行 `pnpm install` / `pnpm check` / `pnpm test:downloads` 即可，无需 `--config.verify-deps-before-run=false`。
 
 ## 安全与合规说明
 

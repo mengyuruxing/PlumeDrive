@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增：国际网盘 Google Drive 与 OneDrive（公开分享，免登录）
+
+- **Google Drive（`gdrive`）**：识别 `drive.google.com/file/d/*`、`drive.google.com/drive/folders/*`、`drive.google.com/open?id=*` 与 `docs.google.com` 文档链接；解析文件夹页面内嵌 `_DRIVE_ivd` 数据列出文件/子目录/Google 文档；单文件用下载端点 HEAD 取真实文件名与大小（失败回退查看页面标题）；Google 文档/表格/幻灯片自动导出为 docx/xlsx/pptx；分享直链带官方 Referer。
+- **OneDrive（`onedrive`）**：识别 `1drv.ms` / `1drv.live.com` 短链与 `onedrive.live.com` / `onedrive.com` 链接；短链先跟随重定向还原完整分享地址，再按 Microsoft Graph 匿名 shares 接口读取根条目与子目录（支持 `@odata.nextLink` 分页）；下载优先使用条目上的 `@microsoft.graph.downloadUrl`，缺失时回退 Graph content 端点。
+- 两个国际网盘均为 `authMethods: ["none"]`（免登录公开分享），`ProviderMeta.capabilities` 明确声明只支持分享解析与下载，不支持转存/个人盘；界面新增品牌图标与预览元数据，账号弹窗对免登录网盘不再展示 Cookie 输入表单。
+- 新增 19 条单元测试（`packages/core/tests/intl-adapters.test.ts`）与 2 条下载套件端到端用例（Google Drive 文件夹/子目录/单文件 HEAD、OneDrive 短链/子目录/下载哈希校验），全部使用本机合成 mock。
+
 ### 新增：阿里云盘、天翼云盘（189）与通用直链适配器
 
 - **阿里云盘（`aliyun`）**：`alipan.com/s/*`、`aliyundrive.com/s/*` 分享链接识别（含 `?code=` 与「提取码:」文案）；匿名接口读分享信息、提取码换分享令牌、分页列分享目录、取分享直链（带官方 Referer 防盗链）、登录后转存到自己网盘并浏览个人盘、`refresh_token` 自动换 `access_token`。
@@ -14,6 +21,7 @@
 
 ### 修复
 
+- **pnpm 12 构建脚本审批配置失效**：`pnpm-workspace.yaml` 里的旧 `onlyBuiltDependencies` 列表在 pnpm 12 不再生效，`pnpm install` / `pnpm check` 的依赖校验会报 `ERR_PNPM_IGNORED_BUILDS`（electron-winstaller、esbuild）。已改为 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`，现在 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 都可直接运行，无需 `--config.verify-deps-before-run=false`。
 - **单文件内核丢失所有动态加载的网盘适配器**（严重）：`scripts/bundle-core.mjs` 只用 esbuild 打包了入口，`import("./quark.js")` 这类适配器模块没被打进 `index.js`，从 bundle 启动时 `tryLoad` 全部静默失败，任何网盘都会提示「暂不支持的网盘类型」。现在用 `packages: "bundle"` 把适配器 chunk 一起打进单文件（`node:*` 内置模块仍保持 external），并补了端到端用例。
 - **下载套件测的是旧内核**：`scripts/test-downloads-suite.cjs` 只要发现 `release/` 里便携包的 `core-dist` 就优先用它（那是发布快照，源码改动后不会刷新），导致源码修复被「测不出来」。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
 
@@ -24,8 +32,9 @@
 ### 验证记录
 
 - `pnpm --filter @plumedrive/core typecheck`、`pnpm --filter @plumedrive/web typecheck`、`pnpm --filter @plumedrive/desktop typecheck` 通过。
-- `pnpm --filter @plumedrive/core test` 51/51（新增 `tests/adapters.test.ts` 20 条）。
-- `node scripts/bundle-core.mjs && node scripts/test-downloads-suite.cjs` 25/25（新增 7 条阿里云盘 / 天翼云盘 / 直链用例）。
+- `pnpm --filter @plumedrive/core test` 70/70（`tests/adapters.test.ts` 20 条 + `tests/intl-adapters.test.ts` 19 条 + 原有 31 条）。
+- `node scripts/bundle-core.mjs && node scripts/test-downloads-suite.cjs` 27/27（新增 7 条阿里云盘 / 天翼云盘 / 直链用例 + 2 条 Google Drive / OneDrive 用例）。
+- `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 无需额外参数直接通过。
 - 全部测试数据为合成 mock，未使用任何真实账号、Cookie、Token 或用户数据。
 
 ## [0.2.2] - 2026-12-26

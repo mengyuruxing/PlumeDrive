@@ -1,4 +1,4 @@
-# 网盘适配器兼容性清单（本批新增）
+# 网盘适配器兼容性清单
 
 本文件说明 PlumeDrive 支持哪些网盘、各自能做到什么程度、协议来源以及已知限制。
 所有适配器都实现同一套接口（`packages/core/src/adapters/base.ts` 的 `NetdiskAdapter`），
@@ -20,12 +20,14 @@
 | 蓝奏云 | `lanzou` | ✅ | ❌ | ❌ | ✅ | 免登录 |
 | 蓝奏云优享版 | `ilanzou` | ✅ | ❌ | ❌ | ✅ | 免登录 |
 | 光鸭云盘 | `guangya` | ✅ | ✅ | ✅ | ✅ | Token / Cookie |
+| **Google Drive** | `gdrive` | ✅ | ❌ | ❌ | ✅ | 免登录（公开分享） |
+| **OneDrive** | `onedrive` | ✅ | ❌ | ❌ | ✅ | 免登录（公开分享） |
 | **任意 HTTP 直链** | `direct` | ✅ | ❌ | ❌ | ✅ | 免登录 |
 | OpenList 桥 | `openlist` | ❌ | ❌ | ✅ | ✅ | 服务地址 + Token |
 | WebDAV | `webdav` | ❌ | ❌ | ✅ | ✅ | 地址 + 账号密码 |
 
-加粗的三项是本批新增的。原有 12 个网盘的 ID、能力声明与行为保持不变；
-`direct` 追加在列表末尾，`aliyun` 放在百度之后、`aligo` 放在 UC 之后，仅影响展示顺序。
+加粗的是最近两批新增：阿里云盘、天翼云盘、Google Drive、OneDrive 与通用直链。原有 12 个网盘的 ID、能力声明与行为保持不变；
+`direct` 追加在列表末尾，`aliyun` 放在百度之后、`aligo` 放在 UC 之后、`gdrive` / `onedrive` 放在光鸭之后，仅影响展示顺序。
 
 ## 二、新增项说明
 
@@ -58,8 +60,39 @@
   因此以前识别为 `direct`/`video`/`unknown` 的链接现在能真正解析出真实文件名与大小。
 - 下载阶段由原有下载引擎负责，直链能力（断点续传、多线程 Range）与之前一致。
 
+### Google Drive `gdrive`
+
+- 协议来源（公开分享页面与公开下载端点，无需 API Key）：
+  - 文件夹页面 `GET https://drive.google.com/drive/folders/<folderId>`，解析页面内嵌的 `window['_DRIVE_ivd']` 转义 JSON；
+  - 单文件元数据：`HEAD https://drive.usercontent.google.com/download?id=<fileId>&export=download&confirm=t`，
+    HEAD 不可用时回退到 `/file/d/<fileId>/view` 页面标题；
+  - 文件下载：`GET https://drive.usercontent.google.com/download?id=<fileId>&export=download&confirm=t`；
+  - Google 原生文档：`docs.google.com/<document|spreadsheets|presentation>/d/<id>` 自动导出为 docx / xlsx / pptx。
+- 链接识别：`drive.google.com/file/d/...`、`drive.google.com/drive/folders/...`、`drive.google.com/open?id=...`、`docs.google.com/...`。
+- 能力：`parseShare` / `getDownloadLink` / `directLocalDownload` 为真，`saveShare` / `listOwnFiles` 为假。
+- 已知限制：只支持「知道链接的任何人」可查看的公开分享；私有或仅限组织内的链接会提示需要登录；
+  大文件可能触发 Google 病毒扫描确认页；文件夹列表依赖页面内嵌数据，Google 改版时可能失效（会给出明确错误而不是假列表）。
+
+### OneDrive `onedrive`
+
+- 协议来源（Microsoft Graph 公开分享接口，匿名调用，无需登录账号）：
+  - 短链 `1drv.ms` / `1drv.live.com` 先 GET 跟随重定向还原成完整分享地址；
+  - 分享 ID 为 `u!` + base64url(分享 URL)；
+  - 分享根条目：`GET https://graph.microsoft.com/v1.0/shares/<shareId>/driveItem`；
+  - 子目录列表：`GET https://graph.microsoft.com/v1.0/drives/<driveId>/items/<itemId>/children`（支持 `@odata.nextLink` 分页）；
+  - 下载地址优先取条目上的 `@microsoft.graph.downloadUrl`（兼容旧字段 `@content.downloadUrl`），
+    缺失时回退到 `/drives/<driveId>/items/<itemId>/content` 或 `/shares/<shareId>/driveItem/content`。
+- 链接识别：`1drv.ms/...`、`1drv.live.com/...`、`onedrive.live.com/...`、`onedrive.com/...`。
+- 能力：`parseShare` / `getDownloadLink` / `directLocalDownload` 为真，`saveShare` / `listOwnFiles` 为假。
+- 已知限制：只支持「知道链接的任何人」可查看的公开分享；仅限组织或特定人员的链接会提示需要登录；
+  Graph 匿名接口有调用频率限制，短时间大量解析可能触发限流。
+
 ## 三、测试方式
 
-- 单元测试：`packages/core/tests/adapters.test.ts`，用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、注册表。
-- 下载套件：`scripts/test-downloads-suite.cjs` 新增 7 个用例，通过 `setHttpContext` 把阿里云盘 / 天翼云盘 API 映射到本机 mock。
+- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts`，
+  用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、链接识别与注册表。
+- 下载套件：`scripts/test-downloads-suite.cjs` 共包含 9 个新增网盘用例（本批新增 2 个国际网盘用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
+  Google Drive / OneDrive 的公网 API 映射到本机 mock；其中 OneDrive 用例完整走通「短链解析 → 子目录 → 下载到本地 → SHA-256 校验」。
 - 全部测试用例使用合成数据（假 share_id、假 token、随机生成的二进制文件），**不需要也不允许使用真实账号**。
+- 依赖安装：`pnpm-workspace.yaml` 使用 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`
+  的安装脚本，直接运行 `pnpm install`、`pnpm check`、`pnpm test:downloads` 即可，不需要额外 `--config.verify-deps-before-run=false`。
