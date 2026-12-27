@@ -10,28 +10,45 @@ import {
 import {
   DICTIONARIES,
   LOCALE_LABELS,
+  LOCALE_PENDING_KEY,
   LOCALE_STORAGE_KEY,
   SUPPORTED_LOCALES,
+  clearPendingLocale,
   getActiveLocale,
   interpolate,
   isLocale,
   normalizeLocale,
+  readPendingLocale,
+  readStoredLocale,
+  resolveLanguageSaveResult,
   resolveInitialLocale,
+  resolveServerLanguageSync,
   setActiveLocale,
   tGlobal,
   translate,
+  writePendingLocale,
+  writeStoredLocale,
+  type LocaleStorageLike,
   type Locale,
 } from "../../web/src/i18n/core";
 import {
+  localizeProviderMeta,
+  localizedProviderName,
   localizedProviderDescription,
   localizedProviderRisk,
+  localizedProviderShortName,
   localizedProviderTips,
 } from "../../web/src/i18n/providerCopy";
+import { localizedBackendText } from "../../web/src/i18n/backendText";
+import { LOCALIZED_MCP_TOOL_NAMES, localizedMcpInstructions, localizedMcpToolDescription } from "../../web/src/i18n/mcpCopy";
+import { PLUME_MCP_TOOL_NAMES } from "../src/mcp/catalog.js";
 import { timeAgo, formatDuration } from "../../web/src/utils";
 import {
   DESKTOP_LOCALES,
   DESKTOP_STRINGS,
+  dtBackend,
   getDesktopLocale,
+  localizedDesktopProviderName,
   normalizeDesktopLocale,
   setDesktopLocale,
   translateDesktop,
@@ -251,6 +268,14 @@ describe("桌面壳 10 语言字典与全局切换", () => {
 
     setDesktopLocale("not-a-locale");
     expect(getDesktopLocale()).toBe("en");
+    expect(localizedDesktopProviderName("quark", "夸克网盘", "en")).toBe("Quark");
+    expect(localizedDesktopProviderName("quark", "夸克网盘", "zh-TW")).toBe("夸克");
+    expect(localizedDesktopProviderName("quark", "夸克网盘", "zh-CN")).toBe("夸克网盘");
+    expect(localizedDesktopProviderName("unknown", "中文名", "fr")).toBe("unknown");
+    expect(dtBackend("保存失败")).toBe("Server message: 保存失败");
+    expect(dtBackend("Server message: 保存失败")).toBe("Server message: 保存失败");
+    setDesktopLocale("zh-CN");
+    expect(dtBackend("保存失败")).toBe("保存失败");
   });
 });
 
@@ -264,13 +289,23 @@ describe("持久化与设置接入、README 多语言、静态集成守卫", () 
 
     const ctxSrc = readRepo("packages/web/src/i18n/context.tsx");
     expect(ctxSrc).toContain("writeStoredLocale(next)");
-    expect(ctxSrc).toContain("saveSettings({ language: next }");
+    expect(ctxSrc).toContain("writePendingLocale(next)");
+    expect(ctxSrc).toContain("saveSettings({ language: target }");
+    expect(ctxSrc).toContain("resolveServerLanguageSync");
+    expect(ctxSrc).toContain("resolveLanguageSaveResult");
+    expect(ctxSrc).toContain("setActiveLocale(decision.locale)");
     expect(ctxSrc).toContain("window.plumeDesktop?.setLanguage?.(locale)");
+    const storeSrc = readRepo("packages/web/src/store.tsx");
+    expect(storeSrc).toContain("languageRevRef");
+    expect(storeSrc).toContain("readPendingLocale()");
 
     const toolsSrc = readRepo("packages/web/src/pages/ToolsPage.tsx");
     expect(toolsSrc).toContain("data-language-option={l}");
     expect(toolsSrc).toContain("locales.map");
     expect(toolsSrc).toContain("setLocale(l)");
+    // 语言切换不得触发整表重置未保存编辑
+    expect(toolsSrc).not.toMatch(/\},\s*\[settings\]\);/);
+    expect(toolsSrc).toContain("[settings.downloadDir]");
   });
 
   it("主要界面与桌面壳组件均通过 useI18n / dt 翻译，无残留硬编码界面中文标签", () => {
@@ -324,6 +359,165 @@ describe("持久化与设置接入、README 多语言、静态集成守卫", () 
         expect(content).toContain("pnpm test:downloads");
         expect(content).toContain("AGPL-3.0-or-later");
       }
+    }
+  });
+
+  it("韩文/俄文坏字与明显误译已清理（字典与 README 守卫）", () => {
+    const ko = readRepo("packages/web/src/i18n/locales/ko.ts");
+    const koBad = /볼내|볼낸|남려|누륾|클우드|클이언트|남부망|남부 IP|남의 모든 파일|폴더 남부는/;
+    expect(ko, "Korean dictionary still contains corrupted words").not.toMatch(koBad);
+    expect(readRepo("README.ko.md"), "Korean README still contains corrupted words").not.toMatch(koBad);
+
+    const ru = readRepo("packages/web/src/i18n/locales/ru.ts");
+    expect(ru).not.toMatch(/\bв клик\b/);
+    expect(ru).not.toContain("зашифрованно сохраняются");
+    expect(ru).not.toContain("Неторопливая по лимитам");
+  });
+
+  it("离线语言切换与失败重试：pending 持久化，旧服务端值不能覆盖本地选择", () => {
+    const map = new Map<string, string>();
+    const storage: LocaleStorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, v); },
+      removeItem: (k) => { map.delete(k); },
+    };
+    writeStoredLocale("fr", storage);
+    writePendingLocale("fr", storage);
+    expect(readStoredLocale(storage)).toBe("fr");
+    expect(readPendingLocale(storage)).toBe("fr");
+    expect(map.has(LOCALE_PENDING_KEY)).toBe(true);
+
+    // 本地有待同步选择时，服务端旧值必须忽略
+    expect(resolveServerLanguageSync("en", { pending: "fr", applied: undefined, current: "fr" })).toEqual({ type: "ignore" });
+    // 已应用过的值重复到达不得回滚
+    expect(resolveServerLanguageSync("en", { pending: null, applied: "en", current: "fr" })).toEqual({ type: "ignore" });
+    // 当前语言即服务端值：仅确认，不重复渲染
+    expect(resolveServerLanguageSync("fr", { pending: null, applied: "en", current: "fr" })).toEqual({ type: "ack" });
+    // 真正的新远端值（SSE 跨窗口）才应用
+    expect(resolveServerLanguageSync("de", { pending: null, applied: "en", current: "fr" })).toEqual({ type: "apply", locale: "de" });
+    expect(resolveServerLanguageSync("xx", { pending: null, applied: "en", current: "fr" })).toEqual({ type: "ignore" });
+
+    expect(resolveLanguageSaveResult("fr", "fr", "fr")).toEqual({ pending: null, confirmed: true });
+    expect(resolveLanguageSaveResult("fr", "fr", null)).toEqual({ pending: "fr", confirmed: false });
+    expect(resolveLanguageSaveResult("fr", "de", "fr")).toEqual({ pending: "de", confirmed: false });
+
+    clearPendingLocale(storage);
+    expect(readPendingLocale(storage)).toBeNull();
+    expect(map.has(LOCALE_PENDING_KEY)).toBe(false);
+    expect(readPendingLocale(null)).toBeNull();
+  });
+
+  it("非中文界面 provider 名称与专属登录提示本地化，zh-CN 保留原文细节", () => {
+    for (const id of PROVIDER_IDS) {
+      for (const loc of SUPPORTED_LOCALES) {
+        const name = localizedProviderName(id, "中文兜底名", loc);
+        const short = localizedProviderShortName(id, "中文兜底名", loc);
+        expect(name.trim(), `${loc}:${id} name empty`).not.toBe("");
+        expect(short.trim(), `${loc}:${id} short empty`).not.toBe("");
+        if (loc !== "zh-CN" && loc !== "zh-TW") {
+          expect(name, `${loc}:${id} name leaked Chinese`).not.toMatch(/[一-鿿]/);
+          expect(short, `${loc}:${id} short leaked Chinese`).not.toMatch(/[一-鿿]/);
+        }
+      }
+    }
+    // zh-CN 保留后端/预览原文
+    const zhMeta = { id: "aligo", name: "天翼云盘", shortName: "天翼", description: "原文细节" };
+    expect(localizeProviderMeta(zhMeta, "zh-CN").name).toBe("天翼云盘");
+    expect(localizedProviderDescription("aligo", "原文细节", "zh-CN")).toBe("原文细节");
+    expect(localizedProviderRisk("baidu", "风控原文", "zh-CN")).toBe("风控原文");
+
+    // 各网盘专属关键字段不得退化为完全相同的通用提示
+    expect(localizedProviderTips({ id: "baidu", tips: ["原始"], authMethods: ["cookie"] }, "en").join(" ")).toContain("BDUSS");
+    expect(localizedProviderTips({ id: "aliyun", tips: ["原始"], authMethods: ["cookie"] }, "en").join(" ")).toContain("refresh_token");
+    expect(localizedProviderTips({ id: "pan123", tips: ["原始"], authMethods: ["cookie"] }, "en").join(" ")).toContain("authorToken");
+    expect(localizedProviderTips({ id: "webdav", tips: ["原始"], authMethods: ["cookie"] }, "en").join(" ")).toContain("WebDAV");
+    expect(localizedProviderTips({ id: "gdrive", tips: ["原始"], authMethods: ["none"] }, "en").join(" ")).toContain("No login");
+    expect(localizedProviderTips({ id: "baidu", tips: ["原始中文提示"], authMethods: ["cookie"] }, "zh-CN")).toEqual(["原始中文提示"]);
+  });
+
+  it("MCP 界面文案覆盖 12 个规范工具与接入规范；旧工具名兜底已清理", () => {
+    expect([...LOCALIZED_MCP_TOOL_NAMES].sort()).toEqual([...PLUME_MCP_TOOL_NAMES].sort());
+    expect(PLUME_MCP_TOOL_NAMES).toHaveLength(12);
+    for (const loc of SUPPORTED_LOCALES) {
+      const instr = localizedMcpInstructions(loc);
+      expect(instr.trim(), `${loc} instructions empty`).not.toBe("");
+      for (const name of ["parse_share", "download_share_to_local", "save_share_to_cloud", "list_accounts"]) {
+        expect(instr, `${loc} instructions missing ${name}`).toContain(name);
+      }
+      const fallback = DICTIONARIES[loc]["mcp.aiPromptFallbackInstructions"];
+      expect(fallback).toContain("download_share_to_local");
+      expect(fallback).toContain("save_share_to_cloud");
+      expect(fallback).not.toMatch(/\bdownload_share\b/);
+      expect(fallback).not.toMatch(/\bsave_share\b/);
+      expect(fallback).not.toMatch(/\blist_providers\b/);
+      expect(fallback).not.toMatch(/\bdetect_links\b/);
+      for (const name of PLUME_MCP_TOOL_NAMES) {
+        const desc = localizedMcpToolDescription(name, "后端中文描述", loc);
+        expect(desc.trim(), `${loc}:${name} desc empty`).not.toBe("");
+        if (loc !== "zh-CN" && loc !== "zh-TW" && loc !== "ja") {
+          expect(desc, `${loc}:${name} desc leaked Chinese`).not.toMatch(/[一-鿿]/);
+        }
+      }
+    }
+    // zh-CN 使用后端原文
+    expect(localizedMcpToolDescription("parse_share", "后端中文描述", "zh-CN")).toBe("后端中文描述");
+  });
+
+  it("后端中文动态文案在非中文界面加清晰标识，不重复加标、不改英文/简体原文", () => {
+    expect(localizedBackendText("保存失败", "zh-CN")).toBe("保存失败");
+    expect(localizedBackendText("保存失败", "en")).toBe("Server message: 保存失败");
+    expect(localizedBackendText("保存失败", "ko")).toBe("서버 메시지: 保存失败");
+    expect(localizedBackendText("Server message: 保存失败", "en")).toBe("Server message: 保存失败");
+    expect(localizedBackendText("Save failed", "en")).toBe("Save failed");
+    expect(localizedBackendText("", "en")).toBe("");
+  });
+
+  it("数量词采用标签化/无屈折写法，不出现 1 tasks / 1 items 等错误", () => {
+    const countKeys = [
+      "titlebar.taskCount", "dash.loggedInAccounts", "dash.needReloginCount", "dash.completedSummary",
+      "dash.completedSummaryHistory", "dash.viewRemainingAccounts", "dl.totalRecords", "accounts.summary",
+      "accounts.resultsFound", "accounts.supportedSummary", "accounts.importedToast", "accounts.loggedInCountTitle",
+      "files.selectedItems", "files.selectedCreatedToast", "parse.detectedCount", "parse.selectedSummary",
+      "parse.saveSelectedNote", "parse.totalItems", "parse.downloadCreatedToast", "parse.pwdCountSuffix",
+      "tr.batchDoneToast", "settings.supportedStorageVal",
+    ];
+    const params = { count: 1, total: 1, active: 1, ok: 1, tasks: 1, size: "1 MB" } as const;
+    const badByLocale: Partial<Record<Locale, RegExp>> = {
+      en: /\b1 (tasks|items|accounts|results|platforms|records|links|download tasks|selected items|access codes)\b/i,
+      es: /\b1 (tareas|cuentas|resultados|plataformas|registros|enlaces|elementos|códigos|descargas|ítems)\b/i,
+      fr: /\b1 (tâches|comptes|résultats|plateformes|enregistrements|liens|éléments|codes)\b/i,
+      de: /\b1 (Aufgaben|Konten|Ergebnisse|Plattformen|Einträge|Links|Elemente|Zugriffscodes|Downloads)\b/i,
+      "pt-BR": /\b1 (tarefas|contas|resultados|plataformas|registros|links|itens|códigos|downloads)\b/i,
+    };
+    for (const [loc, bad] of Object.entries(badByLocale) as Array<[Locale, RegExp]>) {
+      for (const key of countKeys) {
+        const text = translate(loc, key as never, params as never);
+        expect(text, `${loc}:${key} => ${text}`).not.toMatch(bad);
+      }
+    }
+    // 桌面壳 cookie 数量同样避免 1 fields
+    expect(translateDesktop("en", "login.cookiePreview", { count: 1, keyNote: "" })).not.toMatch(/1 cookie fields/i);
+    expect(translateDesktop("es", "login.cookiePreview", { count: 1, keyNote: "" })).not.toMatch(/1 campos/i);
+  });
+
+  it("ParsePage 不再硬编码拼接提取码，且 README 统一为 12 工具事实并修正品牌/测试数", () => {
+    const parseSrc = readRepo("packages/web/src/pages/ParsePage.tsx");
+    expect(parseSrc).not.toContain("提取码：");
+    expect(parseSrc).toContain("parse.shareCopyWithPwd");
+    expect(parseSrc).toContain("handleDetectAndParse(url, pwd)");
+    expect(parseSrc).toContain("localeCompare");
+    expect(parseSrc).toContain("getActiveLocale()");
+
+    const base = readRepo("README.md");
+    expect(base).not.toContain("120 项");
+    for (const file of README_FILES) {
+      const content = readRepo(file);
+      for (const tool of PLUME_MCP_TOOL_NAMES) {
+        expect(content, `${file} missing MCP tool ${tool}`).toContain(`\`${tool}\``);
+      }
+      expect(content, `${file} should state 12 tools`).toContain("12");
+      expect(content, `${file} still has old 14-tool list`).not.toContain("`list_providers` · `list_accounts` · `detect_links`");
+      expect(content, `${file} still labels Lanzou VIP`).not.toContain("Lanzou VIP");
     }
   });
 });

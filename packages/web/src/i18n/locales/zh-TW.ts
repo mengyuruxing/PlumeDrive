@@ -313,7 +313,7 @@ export const zhTW: Record<MessageKey, string> = {
   "mcp.aiPromptNoAuth": "驗證：無需驗證（僅監聽本機迴環位址）",
   "mcp.aiPromptClientJson": "用戶端設定檔 JSON：",
   "mcp.aiPromptStep2": "## 2. 工具呼叫規範",
-  "mcp.aiPromptFallbackInstructions": "連接後使用 MCP 工具列表中的 parse_share、download_share、list_accounts 等工具；先 parse_share 取得 parseId，再用 download_share 下載。",
+  "mcp.aiPromptFallbackInstructions": "連線後使用 MCP 工具清單中的 parse_share、download_share_to_local、save_share_to_cloud、list_accounts 等工具；先用 parse_share 取得 parseId，下載到本機用 download_share_to_local，轉存到網盤用 save_share_to_cloud。",
 
   "settings.subtitle": "所有設定保存在你本機的加密設定庫中，修改立即生效",
   "lang.title": "介面語言 / Language",
@@ -732,4 +732,6 @@ export const zhTW: Record<MessageKey, string> = {
   "guideTip.public1": "此類連結無需登入：直接到「極速解析」貼上公開分享連結或 HTTP 直鏈即可解析。",
   "guideTip.public2": "請確保分享權限為「知道連結的任何人可查看」，受地區或配額限制的連結以官方回傳為準。",
   "guideTip.security": "所有憑證只在本機加密儲存，不會上傳到第三方伺服器；分享連結也可隨時在「極速解析」直接解析下載。",
+  "parse.shareCopyWithPwd": "{url} 提取碼：{pwd}",
+  "guideTip.cookieFields": "在瀏覽器開啟 {domain} 並登入 {name}，按 F12 → Network 複製請求標頭裡的 Cookie；關鍵欄位：{keys}。",
 };

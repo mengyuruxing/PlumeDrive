@@ -8,6 +8,8 @@ import { useApp } from "../store";
 import { cn, copyText, formatTime } from "../utils";
 import { useI18n } from "../i18n/context";
 import type { MessageKey } from "../i18n/core";
+import { localizedBackendText } from "../i18n/backendText";
+import { localizedMcpInstructions, localizedMcpToolDescription } from "../i18n/mcpCopy";
 import { JsonHighlight } from "../components/FileVisuals";
 import { GlassCard, Segmented, Toggle } from "../components/ui";
 
@@ -28,7 +30,7 @@ const TARGET_HINTS: Record<ClientKey, MessageKey> = {
 
 export function McpCenterPage() {
   const { mcpStatus, mcpConfig, settings, refreshMcp, refreshMcpConfig, saveSettings, toast, backendOnline } = useApp();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [client, setClient] = useState<ClientKey>("opencode");
   const [toggling, setToggling] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -60,7 +62,7 @@ export function McpCenterPage() {
     setApplying(true);
     try {
       const res = await api.applyOpenCode(scope);
-      toast("success", res.message, t("mcp.openCodeWrittenTitle"));
+      toast("success", localizedBackendText(res.message), t("mcp.openCodeWrittenTitle"));
     } catch (e) {
       toast("error", errorMessage(e), t("mcp.writeFailed"));
     } finally {
@@ -69,7 +71,11 @@ export function McpCenterPage() {
   };
 
   const mcpUrl = mcpStatus.url || "http://127.0.0.1:18923/mcp";
-  const instructions = mcpConfig?.instructions || "";
+  const rawInstructions = mcpConfig?.instructions || "";
+  // 简体中文保留后端 instructions 原文；其它语言展示与复制本地化说明，协议侧原文不变
+  const displayedInstructions = locale === "zh-CN"
+    ? (rawInstructions || MCP_FALLBACK_INSTRUCTIONS)
+    : localizedMcpInstructions(locale);
 
   const configObj = mcpConfig
     ? client === "opencode"
@@ -100,7 +106,7 @@ export function McpCenterPage() {
       "```",
       "",
       t("mcp.aiPromptStep2"),
-      instructions || MCP_FALLBACK_INSTRUCTIONS,
+      displayedInstructions,
     ].join("\n");
   };
 
@@ -234,7 +240,7 @@ export function McpCenterPage() {
               {t("mcp.aiSpecDesc")}
             </p>
             <div className="mcp-instructions-box">
-              <pre>{instructions || t("mcp.specLoading")}</pre>
+              <pre>{displayedInstructions || t("mcp.specLoading")}</pre>
             </div>
             <button type="button" className="btn btn-primary btn-sm" style={{ width: "100%", marginTop: 12, justifyContent: "center" }} onClick={() => void copyAiOnboarding()}>
               <Copy size={13} /> {t("mcp.copyOnboarding")}
@@ -254,12 +260,15 @@ export function McpCenterPage() {
             <span className="mcp-muted-text" style={{ marginBottom: 0 }}>{t("mcp.toolsCountLabel", { count: mcpStatus.tools?.length || MCP_FALLBACK_TOOL_COUNT })}</span>
           </div>
           <div className="mcp-tools-grid">
-            {(mcpStatus.tools || []).map((tool) => (
-              <div key={tool.name} className="mcp-tool-item">
-                <div className="mcp-tool-code">{tool.name}</div>
-                <div className="mcp-tool-desc" title={tool.description}>{tool.description}</div>
-              </div>
-            ))}
+            {(mcpStatus.tools || []).map((tool) => {
+              const desc = localizedMcpToolDescription(tool.name, tool.description, locale);
+              return (
+                <div key={tool.name} className="mcp-tool-item">
+                  <div className="mcp-tool-code">{tool.name}</div>
+                  <div className="mcp-tool-desc" title={desc}>{desc}</div>
+                </div>
+              );
+            })}
           </div>
         </GlassCard>
 
@@ -280,7 +289,7 @@ export function McpCenterPage() {
                   <div className="mcp-log-left">
                     <span className={cn("mcp-state-tag", l.ok ? "on" : "err")}>{l.ok ? "OK" : "ERR"}</span>
                     <code className="mono">{l.tool}</code>
-                    <span className="mcp-log-summary">{l.summary}</span>
+                    <span className="mcp-log-summary">{localizedBackendText(l.summary)}</span>
                   </div>
                   <span className="mcp-log-time num">{l.durationMs}ms · {formatTime(l.time)}</span>
                 </div>

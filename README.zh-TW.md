@@ -36,10 +36,16 @@ PlumeDrive 是一款完全開源（**AGPL-3.0-or-later**）的本機優先桌面
 打開「AI · MCP 接入」頁，開啟 MCP 服務（預設 `http://127.0.0.1:18923/mcp`）後：
 1. 點擊 **「一鍵寫入 OpenCode 全域設定」**（按 OpenCode V2 官方 `mcp.servers` 格式合併寫入 `~/.config/opencode/opencode.json`、關閉 OAuth、直接暴露工具，並自動備份原檔案）。**OpenCode 會自動熱載入設定，無需重啟**，在工作階段中輸入 `/mcps` 或 `/reload` 即可查看連線狀態；
 2. 或者切換到 OpenCode（stdio）、Claude（`type: "http"`）或 Cursor 標籤，手動複製對應格式的設定 JSON 寫入各用戶端設定檔。
-3. **無需手寫提示詞**：MCP 服務在握手時透過標準 `instructions` 欄位自動向 AI 下發完整工具呼叫規範（先 `parse_share` 拿 `parseId` 再 `download_share` 下載、`targetDir` 不傳預設走軟體預設下載目錄、無需向使用者索要 Cookie 等）。
+3. **無需手寫提示詞**：MCP 服務在握手時透過標準 `instructions` 欄位自動向 AI 下發精簡後的路由與邊界規則（區分「下載到本機電腦」與「轉存到網盤」、先 `parse_share` 拿 `parseId`、`targetDir` 不傳預設走軟體預設下載目錄、無需向使用者索要 Cookie 等）；參數細節由各工具的 `description` 提供。
 
-AI 可呼叫工具（自動帶 `plumedrive_` 前綴）：
-`list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`（支援自動轉存上下文、遞迴展開資料夾、直接下載到本機目錄並回傳本地路徑） · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`。
+AI 可呼叫工具（**12 個**，自動帶 `plumedrive_` 前綴，按使用場景分組）：
+- **帳號與解析**：`list_accounts`（`includeProviders=true` 時同時回傳支援的網盤平台、能力與帳號數）· `parse_share`（解析分享連結/整段文案，回傳檔案列表與 `parseId`；`mode="detect"` 時只識別文案裡的網盤連結、磁鐵與提取碼，不解析）· `list_share_folder`；
+- **下載到本機電腦**：`download_share_to_local`（把分享檔案直接下載到本機硬碟，資料夾自動遞迴展開，回傳本機完整路徑）· `download_direct`（HTTP/HTTPS 直鏈下載到本機）· `download_drive_files`（把已登入網盤裡的檔案下載到本機）；
+- **轉存到網盤（不下載到本機）**：`save_share_to_cloud`（把分享檔案儲存到自己已登入的網盤帳號目錄）；
+- **瀏覽與搜尋自己的網盤**：`list_drive_files` · `search_drive_files`；
+- **任務與登入**：`get_download_tasks` · `control_download_task` · `get_account_help`。
+
+> 工具面已從 14 個收斂為 12 個：`detect_links` 併入 `parse_share(mode="detect")`，`list_providers` 併入 `list_accounts(includeProviders=true)`；`download_share` / `save_share` 更名為 `download_share_to_local` / `save_share_to_cloud` 以強化「下載到本機」與「轉存網盤」的區分。舊工具名仍作為隱藏相容別名可直接呼叫並保持舊回傳形狀（`detect_links` 仍回傳含 `raw` 的陣列、`list_providers` 仍回傳 provider 陣列），但不再出現在 `tools/list` 中。
 
 ## 下載與安裝（Windows 免安裝可攜版）
 

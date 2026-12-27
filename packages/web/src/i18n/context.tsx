@@ -6,11 +6,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   LOCALE_LABELS,
   SUPPORTED_LOCALES,
+  clearPendingLocale,
   isLocale,
+  readPendingLocale,
   readStoredLocale,
+  resolveLanguageSaveResult,
+  resolveServerLanguageSync,
   resolveInitialLocale,
   setActiveLocale,
   translate,
+  writePendingLocale,
   writeStoredLocale,
   type Locale,
   type MessageKey,
@@ -40,13 +45,22 @@ function initialLocale(settingsLang?: string): Locale {
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const { settings, saveSettings, toast } = useApp();
-  const [locale, setLocaleState] = useState<Locale>(() => initialLocale(settings.language));
+  const { settings, saveSettings, toast, backendOnline } = useApp();
+  const bootRef = useRef<{ locale: Locale; pending: Locale | null } | null>(null);
+  if (!bootRef.current) {
+    const pending = readPendingLocale();
+    bootRef.current = { pending, locale: pending || initialLocale(settings.language) };
+  }
+  const [locale, setLocaleState] = useState<Locale>(bootRef.current.locale);
+  const pendingLanguageRef = useRef<Locale | null>(bootRef.current.pending);
   const appliedServerLangRef = useRef<string | undefined>(
     settings.language && isLocale(settings.language) ? settings.language : undefined,
   );
   const localeRef = useRef(locale);
   localeRef.current = locale;
+  const savingRef = useRef(false);
+  const retryRef = useRef(0);
+  const [syncTick, setSyncTick] = useState(0);
 
   // 同步模块级激活语言、<html lang> 与浏览器标签页标题（仅在副作用阶段写 DOM）
   useEffect(() => {
@@ -68,26 +82,69 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // 后端加密配置库中的语言变更（初次拉取 / SSE 推送）同步到界面
   useEffect(() => {
     const sl = settings.language;
-    if (sl && isLocale(sl) && appliedServerLangRef.current !== sl) {
-      appliedServerLangRef.current = sl;
-      if (sl !== localeRef.current) {
-        setLocaleState(sl);
-        writeStoredLocale(sl);
-      }
+    const decision = resolveServerLanguageSync(sl, {
+      pending: pendingLanguageRef.current,
+      applied: appliedServerLangRef.current as Locale | undefined,
+      current: localeRef.current,
+    });
+    if (decision.type === "ignore") return;
+    appliedServerLangRef.current = sl as Locale;
+    if (decision.type === "apply") {
+      // 在触发重渲染前同步模块级 activeLocale，保证本次渲染里的 tGlobal 与新语言一致
+      setActiveLocale(decision.locale);
+      setLocaleState(decision.locale);
+      writeStoredLocale(decision.locale);
     }
   }, [settings.language]);
+
+  const syncPendingLanguage = useCallback(async () => {
+    if (savingRef.current) return;
+    const target = pendingLanguageRef.current;
+    if (!target) return;
+    savingRef.current = true;
+    try {
+      const saved = await saveSettings({ language: target }, { toast: false });
+      const result = resolveLanguageSaveResult(target, pendingLanguageRef.current, saved?.language);
+      if (result.confirmed && pendingLanguageRef.current === target) {
+        pendingLanguageRef.current = null;
+        clearPendingLocale();
+        writeStoredLocale(target);
+        appliedServerLangRef.current = target;
+        retryRef.current = 0;
+      }
+    } finally {
+      savingRef.current = false;
+      if (pendingLanguageRef.current) {
+        // 未确认（离线/失败）或保存期间又切换了语言：交给 effect 按退避重试/发送最新值
+        retryRef.current += 1;
+        setSyncTick((v) => v + 1);
+      }
+    }
+  }, [saveSettings]);
+
+  // 离线切换/请求失败后保留本地选择；后端恢复或到达退避时间后重试同步当前 pending 语言
+  useEffect(() => {
+    if (!backendOnline || !pendingLanguageRef.current) return;
+    const delay = retryRef.current === 0 ? 0 : 3000;
+    const timer = window.setTimeout(() => {
+      void syncPendingLanguage();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [backendOnline, syncTick, syncPendingLanguage]);
 
   const setLocale = useCallback(
     (next: Locale) => {
       if (!isLocale(next)) return;
-      appliedServerLangRef.current = next;
+      pendingLanguageRef.current = next;
+      retryRef.current = 0;
       setLocaleState(next);
       setActiveLocale(next);
       writeStoredLocale(next);
-      void saveSettings({ language: next }, { toast: false });
+      writePendingLocale(next);
+      setSyncTick((v) => v + 1);
       toast("success", translate(next, "lang.savedToast", { name: LOCALE_LABELS[next] }));
     },
-    [saveSettings, toast],
+    [toast],
   );
 
   const t = useCallback(

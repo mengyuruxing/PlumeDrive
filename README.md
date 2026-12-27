@@ -98,7 +98,7 @@ node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```bash
 pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
 pnpm typecheck          # 全仓 TypeScript 类型检查
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、下载进度上报与总预算、版本胶囊与版本一致性守卫、MCP 工具面收敛与兼容别名、限流退避与过期换链、新增网盘适配器契约与安全回归等（127 项）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、下载进度上报与总预算、版本胶囊与版本一致性守卫、MCP 工具面收敛与兼容别名、多语言字典/README 守卫与离线语言同步、限流退避与过期换链、新增网盘适配器契约与安全回归等（149 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
 pnpm test:downloads     # 自动先打包内核，再跑 33 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```

@@ -35,19 +35,18 @@ export function ToolsPage() {
   const [davUser, setDavUser] = useState(settings.webdav.username);
   const [davPass, setDavPass] = useState(settings.webdav.password);
 
-  useEffect(() => {
-    setDlDir(settings.downloadDir);
-    setThreads(settings.threadCount);
-    setConcurrency(settings.maxConcurrentTasks);
-    setChunkMb(settings.chunkSizeMb);
-    setTimeoutSec(settings.timeoutSeconds);
-    setProxy(settings.proxy || "");
-    setAllowPrivate(settings.allowPrivateDirect === true);
-    setDavHost(settings.webdav.host);
-    setDavPort(settings.webdav.port);
-    setDavUser(settings.webdav.username);
-    setDavPass(settings.webdav.password);
-  }, [settings]);
+  // 按字段同步服务器设置，避免仅切换界面语言/其它设置时覆盖本页尚未保存的编辑
+  useEffect(() => { setDlDir(settings.downloadDir); }, [settings.downloadDir]);
+  useEffect(() => { setThreads(settings.threadCount); }, [settings.threadCount]);
+  useEffect(() => { setConcurrency(settings.maxConcurrentTasks); }, [settings.maxConcurrentTasks]);
+  useEffect(() => { setChunkMb(settings.chunkSizeMb); }, [settings.chunkSizeMb]);
+  useEffect(() => { setTimeoutSec(settings.timeoutSeconds); }, [settings.timeoutSeconds]);
+  useEffect(() => { setProxy(settings.proxy || ""); }, [settings.proxy]);
+  useEffect(() => { setAllowPrivate(settings.allowPrivateDirect === true); }, [settings.allowPrivateDirect]);
+  useEffect(() => { setDavHost(settings.webdav.host); }, [settings.webdav.host]);
+  useEffect(() => { setDavPort(settings.webdav.port); }, [settings.webdav.port]);
+  useEffect(() => { setDavUser(settings.webdav.username); }, [settings.webdav.username]);
+  useEffect(() => { setDavPass(settings.webdav.password); }, [settings.webdav.password]);
 
   const pickDir = async () => {
     const d = getDesktop();

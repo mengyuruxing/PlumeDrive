@@ -7,7 +7,7 @@
 PlumeDrive는 완전히 오픈소스(**AGPL-3.0-or-later**)인 로컬 우선 데스크톱/서비스 애플리케이션입니다:
 - **PanTools의 멀티 드라이브 워크플로우를 재현하고 업그레이드**: 하나의 화면에서 여러 드라이브와 여러 계정을 통합 관리하고, 일괄 저장(전송), 계정 간 검색, 링크 감시 후 자동 저장을 지원하며, AI가 원클릭으로 호출할 수 있는 표준 MCP 서비스를 내장했습니다.
 - **오픈소스 「YunX(雲析)」의 분석·다운로드 엔진을 이식**: Quark, UC, Xunlei, Baidu, Aliyun Drive(Alipan), 123Pan, 115, Tianyi Cloud(189), 139 Cloud, Lanzou, iLanzou, Guangya, Google Drive, OneDrive 등의 공유 링크 분석을 지원합니다(알고리즘은 [CYQawa/YunX](https://github.com/CYQawa/YunX)와 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)에서 이식). 자체 개발한 멀티스레드 Range 분할 이어받기 다운로드 엔진과 결합해 파일을 내 PC 디스크에 바로 저장합니다. 일반 HTTP/HTTPS 직접 링크도 파일 이름, 크기, 이어받기 가능 여부를 자동 인식해 바로 다운로드합니다.
-- **「F12를 직접 열 필요 없는」 로그인 경험**(Electron 데스크톱판): 「웹 로그인」을 누륾면 해당 드라이브의 **공식 로그인 페이지**가 팝업으로 열립니다. QR 코드 스캔이나 계정으로 로그인하면 프로그램이 Cookie를 자동으로 잡아내고 백엔드 검증 후 암호화해 저장합니다. 또한 **화면 내 QR 코드 로그인**, OAuth 이동 로그인, Cookie/Token 수동 붙여넣기, 로컬 [OpenList](https://github.com/OpenListTeam/OpenList) 브리지 연결(OpenList에 마운트된 40개 이상의 저장소를 그대로 가져옴)도 지원합니다.
+- **「F12를 직접 열 필요 없는」 로그인 경험**(Electron 데스크톱판): 「웹 로그인」을 누르면 해당 드라이브의 **공식 로그인 페이지**가 팝업으로 열립니다. QR 코드 스캔이나 계정으로 로그인하면 프로그램이 Cookie를 자동으로 잡아내고 백엔드 검증 후 암호화해 저장합니다. 또한 **화면 내 QR 코드 로그인**, OAuth 이동 로그인, Cookie/Token 수동 붙여넣기, 로컬 [OpenList](https://github.com/OpenListTeam/OpenList) 브리지 연결(OpenList에 마운트된 40개 이상의 저장소를 그대로 가져옴)도 지원합니다.
 - **Apple 스타일 유리 질감 동적 디자인**: 여러 겹의 반투명 프로스트 재질, 배경 흐르는 빛, 안쪽 하이라이트 굴절 테두리, 섬세한 입자 질감, Apple 스타일 Spring 물리 모션과 GSAP 파도식 등장 효과를 사용하며, 라이트/다크 테마와 여러 오로라 색상 조합을 지원합니다.
 - **10개 언어 UI와 README**: 간체 중국어, 번체 중국어, 영어, 일본어, 한국어, 스페인어, 프랑스어, 독일어, 러시아어, 브라질 포르투갈어를 내장했습니다. 「확장 및 설정」→「표시 언어」에서 원클릭으로 바꾸면 자동으로 저장되며, 시스템 트레이 메뉴, 시스템 대화상자, 내장 로그인 창과도 동기화됩니다.
 - **온라인 업데이트 확인과 원클릭 업데이트**: 「확장 및 설정」 페이지의 버전·온라인 업데이트 카드에서 GitHub 공식 Release의 새 버전을 확인합니다. Windows 포터블판은 SHA-256 검증 후 자동 백업하고 프로그램 파일을 원클릭으로 교체해 재시작함으로써 업데이트를 마칩니다(계정, 설정, 다운로드한 파일은 그대로 유지). 소스/Web 모드에서는 `git pull` 안내만 보여줄 뿐 소스 폴더를 절대 덮어쓰지 않습니다.
@@ -36,10 +36,16 @@ PlumeDrive는 완전히 오픈소스(**AGPL-3.0-or-later**)인 로컬 우선 데
 「AI · MCP 연동」 페이지를 열고 MCP 서비스를 켜세요(기본값 `http://127.0.0.1:18923/mcp`):
 1. **「OpenCode 전역 설정 원클릭 쓰기」**를 클릭합니다(OpenCode V2 공식 `mcp.servers` 형식으로 `~/.config/opencode/opencode.json`에 병합해 쓰고, OAuth를 끄며, 도구를 바로 공개하고 원본 파일을 자동으로 백업합니다). **OpenCode는 설정을 자동 핫리로드하므로 재시작이 필요 없습니다**. 세션에서 `/mcps` 또는 `/reload`를 입력하면 연결 상태를 볼 수 있습니다;
 2. 또는 OpenCode(stdio), Claude(`type: "http"`), Cursor 탭으로 전환해 해당 형식의 설정 JSON을 각 클라이언트 설정 파일에 수동으로 복사해 넣습니다.
-3. **프롬프트를 손으로 쓸 필요가 없습니다**: MCP 서비스가 핸드셰이크 때 표준 `instructions` 필드를 통해 완전한 도구 호출 규칙을 AI에 자동으로 전달합니다(먼저 `parse_share`로 `parseId`를 얻고 `download_share`로 다운로드, `targetDir`을 안 주면 기본 다운로드 폴더 사용, 사용자에게 Cookie를 요구하지 않음 등).
+3. **프롬프트를 손으로 쓸 필요가 없습니다**: MCP 서버는 핸드셰이크 때 표준 `instructions` 필드로 라우팅 및 경계 규칙을 간결하게 AI에 자동 전달합니다("이 PC에 다운로드"와 "드라이브에 저장" 구분, 먼저 `parse_share`로 `parseId` 획득, `targetDir`을 생략하면 기본 다운로드 폴더 사용, 사용자에게 Cookie를 요구하지 않음 등). 세부 파라미터는 각 도구의 `description`에 있습니다.
 
-AI가 호출할 수 있는 도구(자동으로 `plumedrive_` 접두사가 붙음):
-`list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`(자동 저장 컨텍스트, 폴더 재귀 펼치기, 로컬 폴더로 직접 다운로드해 경로 반환 지원) · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`.
+AI가 호출할 수 있는 도구(**12개**, 자동으로 `plumedrive_` 접두사가 붙으며 용도별로 구분):
+- **계정 및 분석**: `list_accounts`(`includeProviders=true`이면 지원 드라이브, 기능, 계정 수도 반환) · `parse_share`(공유 링크/문구를 분석해 파일 목록과 `parseId` 반환. `mode="detect"`이면 링크, 마그넷, 추출 코드만 인식) · `list_share_folder`;
+- **이 PC로 다운로드**: `download_share_to_local`(공유 파일을 로컬 디스크로 직접 다운로드, 폴더는 재귀 확장하며 로컬 경로 반환) · `download_direct`(HTTP/HTTPS 직접 링크를 로컬로 다운로드) · `download_drive_files`(로그인된 드라이브의 파일을 로컬로 다운로드);
+- **드라이브에 저장(로컬로 다운로드하지 않음)**: `save_share_to_cloud`(공유 파일을 로그인된 드라이브 계정 폴더로 저장);
+- **내 드라이브 탐색 및 검색**: `list_drive_files` · `search_drive_files`;
+- **작업 및 로그인**: `get_download_tasks` · `control_download_task` · `get_account_help`.
+
+> 도구 구성은 14개에서 12개로 정리했습니다: `detect_links`는 `parse_share(mode="detect")`로, `list_providers`는 `list_accounts(includeProviders=true)`로 통합했고, `download_share` / `save_share`는 "로컬로 다운로드"와 "드라이브에 저장"을 명확히 구분하기 위해 `download_share_to_local` / `save_share_to_cloud`로 이름을 바꿨습니다. 기존 도구 이름은 숨겨진 호환 별칭으로 계속 호출할 수 있으며(기존 반환 형태 유지), `tools/list`에는 더 이상 표시되지 않습니다.
 
 ## 다운로드 및 설치(Windows 설치 불필요 포터블)
 
@@ -48,7 +54,7 @@ AI가 호출할 수 있는 도구(자동으로 `plumedrive_` 접두사가 붙음
 1. 통째로 압축을 풀어 원하는 폴더에 둔 뒤 **`PlumeDrive\PlumeDrive.exe`**를 더블클릭하면 실행됩니다(Node.js나 별도 런타임이 필요 없습니다);
 2. 처음 열 때 Windows SmartScreen 「Windows에서 PC를 보호했습니다」 경고가 뜨면 「추가 정보」→「실행」을 누르세요(순수 로컬 오프라인 빌드이고 유료 코드 서명 인증서를 사지 않아서 뜨는 정상적인 안내입니다);
 3. 로그인한 드라이브 계정은 기본적으로 시스템 `%APPDATA%\PlumeDrive 云羽` 폴더에 암호화 저장됩니다. 왼쪽 아래 「기본 다운로드 위치 → 수정」에서 파일을 저장할 폴더를 지정할 수 있습니다;
-4. **온라인 업데이트**: 「확장 및 설정」→「버전 및 온라인 업데이트」에서 「업데이트 확인」을 누르고, 새 버전이 있으면 「원클릭으로 vX.Y.Z 업데이트」를 눌러 확인하세요. 프로그램이 공식 포터블 패키지를 자동으로 남려받고, GitHub Release가 제공하는 SHA-256 해시를 강제로 검증하고, 이전 버전을 데이터 폴더의 `update-backup-*` 하위 폴더에 백업한 뒤 종료하고 `PlumeDrive.exe`와 `resources`를 교체해 자동 재시작합니다. 계정 저장소(`vault.json` / `.vault-key`), 설정, 다운로드 폴더는 처음부터 끝까지 전혀 수정되지 않습니다;
+4. **온라인 업데이트**: 「확장 및 설정」→「버전 및 온라인 업데이트」에서 「업데이트 확인」을 누르고, 새 버전이 있으면 「원클릭으로 vX.Y.Z 업데이트」를 눌러 확인하세요. 프로그램이 공식 포터블 패키지를 자동으로 내려받고, GitHub Release가 제공하는 SHA-256 해시를 강제로 검증하고, 이전 버전을 데이터 폴더의 `update-backup-*` 하위 폴더에 백업한 뒤 종료하고 `PlumeDrive.exe`와 `resources`를 교체해 자동 재시작합니다. 계정 저장소(`vault.json` / `.vault-key`), 설정, 다운로드 폴더는 처음부터 끝까지 전혀 수정되지 않습니다;
 5. 소스 코드나 `pnpm start`로 실행할 때는 업데이트 확인이 최신 버전을 알려주고 `git pull` 또는 Releases로 안내할 뿐, 포터블 패키지로 소스를 덮어쓰지 않습니다;
 6. 포터블판은 선택적 실행 인자 `--plume-user-data-dir=<폴더>`로 별도 데이터 폴더를 지정할 수 있어 다중 실행 격리나 테스트에 편리합니다.
 
@@ -85,7 +91,7 @@ pnpm dist
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```
 
-> 회사 프록시나 백신 루트 인증서 때문에 GitHub에서 Electron 바이너리를 남려받거나 드라이브 API를 호출할 때 인증서 검증 문제가 생기면 시스템 환경 변수 `NODE_USE_SYSTEM_CA=1`을 설정한 뒤 다시 시도해 보세요.
+> 회사 프록시나 백신 루트 인증서 때문에 GitHub에서 Electron 바이너리를 내려받거나 드라이브 API를 호출할 때 인증서 검증 문제가 생기면 시스템 환경 변수 `NODE_USE_SYSTEM_CA=1`을 설정한 뒤 다시 시도해 보세요.
 
 ## 테스트와 다운로드 엔진 회귀 검증
 
@@ -105,9 +111,9 @@ pnpm test:downloads     # 코어를 먼저 번들한 뒤 격리된 다운로드 
 
 ## 보안 및 규정 준수
 
-- **자격 증명 로컬 암호화**: 계정 Cookie / Token은 AES-256-GCM으로 암호화해 로컬 데이터 폴더에 저장합니다(데스크톱판은 시스템 `safeStorage`를 우선 사용). 제3자 서버로 절대 볼내지 않으며 화면과 로그에는 가려진 형태만 보여줍니다.
+- **자격 증명 로컬 암호화**: 계정 Cookie / Token은 AES-256-GCM으로 암호화해 로컬 데이터 폴더에 저장합니다(데스크톱판은 시스템 `safeStorage`를 우선 사용). 제3자 서버로 절대 내보내지 않으며 화면과 로그에는 가려진 형태만 보여줍니다.
 - **로컬 루프백 주소만 수신**: 기본적으로 `127.0.0.1`에 바인딩하고 Host 헤더를 검사해 DNS 리바인딩을 막습니다. MCP 포트는 선택적으로 Bearer Token 보호를 켤 수 있습니다.
-- **일반 직접 링크는 남부망 주소를 기본 거부**: 직접 링크 분석과 다운로드(`/api/download/url`, MCP `download_direct`, 직접 링크 공유 다운로드, 다운로더의 단계별 리다이렉트 포함)는 `127.0.0.1`, LAN, 링크 로컬, 클라우드 메타데이터 주소 및 `[::ffff:7f00:1]` 같은 IPv4-mapped IPv6 형태를 기본으로 거부합니다. NAS나 로컬 주소는 「확장 및 설정」에서 「남부망 직접 링크 허용」을 직접 켰을 때만 허용합니다. 탐색 응답 본문은 최대 2KB만 읽고 취소하며 웹 페이지(HTML)는 파일로 취급하지 않습니다. 호스트 이름은 글자 그대로만 검사하고 DNS 조회를 하지 않으므로 DNS가 남부 IP를 가리키는 경우(예: `127.0.0.1.sslip.io`나 rebinding)는 알려진 잔여 위험으로 남습니다. 로컬 서비스는 항상 루프백 주소에서만 수신하게 유지하세요.
+- **일반 직접 링크는 내부망 주소를 기본 거부**: 직접 링크 분석과 다운로드(`/api/download/url`, MCP `download_direct`, 직접 링크 공유 다운로드, 다운로더의 단계별 리다이렉트 포함)는 `127.0.0.1`, LAN, 링크 로컬, 클라우드 메타데이터 주소 및 `[::ffff:7f00:1]` 같은 IPv4-mapped IPv6 형태를 기본으로 거부합니다. NAS나 로컬 주소는 「확장 및 설정」에서 「내부망 직접 링크 허용」을 직접 켰을 때만 허용합니다. 탐색 응답 본문은 최대 2KB만 읽고 취소하며 웹 페이지(HTML)는 파일로 취급하지 않습니다. 호스트 이름은 글자 그대로만 검사하고 DNS 조회를 하지 않으므로 DNS가 내부 IP를 가리키는 경우(예: `127.0.0.1.sslip.io`나 rebinding)는 알려진 잔여 위험으로 남습니다. 로컬 서비스는 항상 루프백 주소에서만 수신하게 유지하세요.
 - **속도 제한이나 멤버십 권한 우회를 하지 않음**: 이 프로젝트는 다운로드 속도를 올리거나 저장/전송 한도를 넘는 기능을 제공하지 않습니다. 비회원 속도 제한이나 공유 다운로드 할당량 같은 규칙은 각 드라이브 공식이 정하며, 이 도구는 본인 계정의 합법적인 권한 범위 안에서 손으로 하던 작업을 대신할 뿐입니다.
 - **계정 리스크 통제 위험**: 비공식 Cookie/API 호출은 드라이브의 리스크 통제를 유발할 수 있습니다(특히 Baidu. YunX 공식도 Baidu에는 사용을 권장하지 않는다고 명시). 공식 OAuth/Open API 드라이버(115 Open, 123 Open, OpenList 공식 드라이버 등)를 우선 쓰고, 다운로드 권한이 있는 콘텐츠만 받으세요.
 

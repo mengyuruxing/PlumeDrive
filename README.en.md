@@ -36,10 +36,16 @@ Contributions are very welcome! This is a **community-driven** open-source proje
 Open the **AI · MCP Integration** page and enable the MCP service (default `http://127.0.0.1:18923/mcp`):
 1. Click **"Write OpenCode global config in one click"** (merges into `~/.config/opencode/opencode.json` using OpenCode V2's official `mcp.servers` format, disables OAuth, exposes tools directly, and backs up the original file automatically). **OpenCode hot-reloads the config automatically without restarting** — run `/mcps` or `/reload` in a session to see connection status;
 2. Or switch to the OpenCode (stdio), Claude (`type: "http"`), or Cursor tab and copy the JSON config in the matching format into each client's config file.
-3. **No need to write prompts by hand**: on handshake, the MCP server automatically sends complete tool-usage rules to the AI via the standard `instructions` field (call `parse_share` first to get a `parseId`, then `download_share`; omitting `targetDir` uses the app's default download folder; no need to ask users for cookies, etc.).
+3. **No need to write prompts by hand**: on handshake, the MCP server automatically sends concise routing and boundary rules to the AI via the standard `instructions` field (distinguishing "download to this computer" from "save to a cloud drive", calling `parse_share` first for a `parseId`, omitting `targetDir` to use the app's default download folder, no need to ask users for cookies, etc.). Parameter details are provided by each tool's `description`.
 
-Tools the AI can call (prefixed with `plumedrive_` automatically):
-`list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share` (supports auto-save context, recursive folder expansion, direct download to a local folder returning the local path) · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`.
+Tools the AI can call (**12**, prefixed with `plumedrive_` automatically, grouped by use):
+- **Accounts & parsing**: `list_accounts` (with `includeProviders=true`, also returns supported drives, capabilities, and account counts) · `parse_share` (parses share links or full text and returns files plus `parseId`; `mode="detect"` only detects links, magnets, and access codes) · `list_share_folder`;
+- **Download to this computer**: `download_share_to_local` (downloads share files to local disk, expands folders recursively, and returns local paths) · `download_direct` (downloads HTTP/HTTPS direct links locally) · `download_drive_files` (downloads files from a signed-in drive locally);
+- **Save to a drive (no local download)**: `save_share_to_cloud` (saves share files into a signed-in drive account folder);
+- **Browse & search your drive**: `list_drive_files` · `search_drive_files`;
+- **Tasks & login**: `get_download_tasks` · `control_download_task` · `get_account_help`.
+
+> The tool surface was consolidated from 14 to 12: `detect_links` is merged into `parse_share(mode="detect")`, `list_providers` into `list_accounts(includeProviders=true)`, and `download_share` / `save_share` are renamed to `download_share_to_local` / `save_share_to_cloud` to make "download locally" vs "save to a drive" explicit. Old names remain hidden compatibility aliases with their old return shapes, but no longer appear in `tools/list`.
 
 ## Download & Install (Windows Portable)
 

@@ -179,7 +179,7 @@ const EN: Record<DesktopKey, string> = {
   "login.saveHttpFailed": "Failed to save credentials (HTTP {status})",
   "login.saveTimeout": "Timed out saving credentials. Check your network and retry.",
   "login.backendUnreachable": "Cannot reach backend service: {error}",
-  "login.cookiePreview": "Captured {count} cookie fields{keyNote}; values redacted",
+  "login.cookiePreview": "Cookie fields captured: {count}{keyNote}; values redacted",
   "login.cookieKeyNote": " (key credentials: {keys})",
   "login.finishImport": "Done & Import",
   "login.reading": "Reading…",
@@ -308,7 +308,7 @@ const ES: Record<DesktopKey, string> = {
   "login.saveHttpFailed": "Error al guardar credenciales (HTTP {status})",
   "login.saveTimeout": "Tiempo agotado al guardar credenciales. Revisa tu red y reintenta.",
   "login.backendUnreachable": "No se puede conectar con el servidor: {error}",
-  "login.cookiePreview": "Se capturaron {count} campos de Cookie{keyNote}; contenido oculto",
+  "login.cookiePreview": "Campos de Cookie capturados: {count}{keyNote}; contenido oculto",
   "login.cookieKeyNote": " (claves principales: {keys})",
   "login.finishImport": "Listo e importar",
   "login.reading": "Leyendo…",
@@ -351,7 +351,7 @@ const FR: Record<DesktopKey, string> = {
   "login.saveHttpFailed": "Échec de l'enregistrement des identifiants (HTTP {status})",
   "login.saveTimeout": "Délai dépassé lors de l'enregistrement. Vérifiez le réseau et réessayez.",
   "login.backendUnreachable": "Impossible de joindre le service : {error}",
-  "login.cookiePreview": "{count} champs de Cookie capturés{keyNote} ; contenu masqué",
+  "login.cookiePreview": "Champs Cookie capturés : {count}{keyNote} ; contenu masqué",
   "login.cookieKeyNote": " (clés principales : {keys})",
   "login.finishImport": "Terminer et importer",
   "login.reading": "Lecture…",
@@ -394,7 +394,7 @@ const DE: Record<DesktopKey, string> = {
   "login.saveHttpFailed": "Zugangsdaten konnten nicht gespeichert werden (HTTP {status})",
   "login.saveTimeout": "Zeitlimit beim Speichern überschritten. Netzwerk prüfen und erneut versuchen.",
   "login.backendUnreachable": "Backend-Dienst nicht erreichbar: {error}",
-  "login.cookiePreview": "{count} Cookie-Felder erfasst{keyNote}; Inhalte maskiert",
+  "login.cookiePreview": "Erfasste Cookie-Felder: {count}{keyNote}; Inhalte maskiert",
   "login.cookieKeyNote": " (Schlüsselwerte: {keys})",
   "login.finishImport": "Fertig & importieren",
   "login.reading": "Lesen…",
@@ -480,7 +480,7 @@ const PT_BR: Record<DesktopKey, string> = {
   "login.saveHttpFailed": "Falha ao salvar credenciais (HTTP {status})",
   "login.saveTimeout": "Tempo esgotado ao salvar credenciais. Verifique a rede e tente de novo.",
   "login.backendUnreachable": "Não foi possível conectar ao serviço: {error}",
-  "login.cookiePreview": "Foram lidos {count} campos de Cookie{keyNote}; valores ocultos",
+  "login.cookiePreview": "Campos de Cookie capturados: {count}{keyNote}; valores ocultos",
   "login.cookieKeyNote": " (chaves principais: {keys})",
   "login.finishImport": "Concluir e importar",
   "login.reading": "Lendo…",
@@ -520,4 +520,76 @@ export function translateDesktop(locale: DesktopLocale, key: DesktopKey, params?
 /** 用当前桌面壳激活语言翻译 */
 export function dt(key: DesktopKey, params?: DesktopParams): string {
   return translateDesktop(activeDesktopLocale, key, params);
+}
+
+const PROVIDER_INTL_NAMES: Record<string, string> = {
+  quark: "Quark",
+  baidu: "Baidu",
+  aliyun: "Alipan",
+  pan123: "123Pan",
+  pan115: "115",
+  xunlei: "Xunlei",
+  uc: "UC",
+  aligo: "Tianyi",
+  c139: "139 Cloud",
+  lanzou: "Lanzou",
+  ilanzou: "iLanzou",
+  guangya: "Guangya",
+  gdrive: "Google Drive",
+  onedrive: "OneDrive",
+  openlist: "OpenList",
+  webdav: "WebDAV",
+  direct: "Direct",
+};
+
+const PROVIDER_ZH_TW_NAMES: Record<string, string> = {
+  quark: "夸克",
+  baidu: "百度",
+  aliyun: "阿里雲盤",
+  pan123: "123雲盤",
+  pan115: "115",
+  xunlei: "迅雷",
+  uc: "UC",
+  aligo: "天翼雲盤",
+  c139: "139雲盤",
+  lanzou: "藍奏雲",
+  ilanzou: "iLanzou",
+  guangya: "光鴨",
+  gdrive: "Google Drive",
+  onedrive: "OneDrive",
+  openlist: "OpenList",
+  webdav: "WebDAV",
+  direct: "直鏈",
+};
+
+/** 桌面壳登录窗口的网盘显示名：简体中文保留原文，繁體映射繁中，其它语言使用国际品牌名。 */
+export function localizedDesktopProviderName(id: string, fallback: string | undefined, locale: DesktopLocale = activeDesktopLocale): string {
+  if (locale === "zh-CN" && fallback?.trim()) return fallback;
+  const mapped = (locale === "zh-TW" ? PROVIDER_ZH_TW_NAMES : PROVIDER_INTL_NAMES)[id];
+  if (mapped) return mapped;
+  if (fallback?.trim() && (locale === "zh-CN" || !/[\u4e00-\u9fff]/.test(fallback))) return fallback;
+  return id;
+}
+
+const DESKTOP_BACKEND_PREFIXES: Record<DesktopLocale, string> = {
+  "zh-CN": "",
+  "zh-TW": "伺服器訊息：",
+  en: "Server message: ",
+  ja: "サーバーからのメッセージ：",
+  ko: "서버 메시지: ",
+  es: "Mensaje del servidor: ",
+  fr: "Message du serveur : ",
+  de: "Servermeldung: ",
+  ru: "Сообщение сервера: ",
+  "pt-BR": "Mensagem do servidor: ",
+};
+
+/** 后端动态中文错误在非简体中文桌面登录窗口中的原文标识 */
+export function dtBackend(message: string | null | undefined): string {
+  const text = typeof message === "string" ? message : "";
+  if (!text || activeDesktopLocale === "zh-CN" || !/[\u4e00-\u9fff]/.test(text)) return text;
+  for (const prefix of Object.values(DESKTOP_BACKEND_PREFIXES)) {
+    if (prefix && text.startsWith(prefix)) return text;
+  }
+  return `${DESKTOP_BACKEND_PREFIXES[activeDesktopLocale] || DESKTOP_BACKEND_PREFIXES.en}${text}`;
 }

@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, session } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainEvent, Session } from "electron";
-import { dt, getDesktopLocale, setDesktopLocale, type DesktopKey, type DesktopParams } from "./desktopI18n";
+import { dt, dtBackend, getDesktopLocale, localizedDesktopProviderName, setDesktopLocale, type DesktopKey, type DesktopParams } from "./desktopI18n";
 
 /** 现代桌面 Chrome UA：不带 Electron 字样，避免夸克/百度等返回访客态或拒绝访问 */
 const USER_AGENT =
@@ -427,10 +427,12 @@ async function saveCookiesToBackend(
     if (res.ok && data && typeof data === "object" && typeof data.id === "string" && data.id) {
       return { ok: true, account: data as AccountInfoLite };
     }
-    const errMsg =
+    const backendMsg =
       (data && typeof data === "object" && data.error && typeof data.error.message === "string" && data.error.message) ||
-      (typeof data === "string" && data.trim() ? shorten(data, 160) : "") ||
-      (res.ok ? dt("login.saveIncomplete") : dt("login.saveHttpFailed", { status: res.status }));
+      (typeof data === "string" && data.trim() ? shorten(data, 160) : "");
+    const errMsg = backendMsg
+      ? dtBackend(backendMsg)
+      : (res.ok ? dt("login.saveIncomplete") : dt("login.saveHttpFailed", { status: res.status }));
     return { ok: false, message: errMsg };
   } catch (e: any) {
     if (e?.name === "AbortError") return { ok: false, message: dt("login.saveTimeout") };
@@ -828,13 +830,14 @@ export async function runBrowserLogin(input: BrowserLoginInput, parent?: Browser
   if (!isHttpUrl(apiBase)) return { ok: false, message: dt("login.invalidApiBase") };
 
   const info = await resolveProviderInfo(apiBase, provider, input?.loginUrl);
+  const displayName = localizedDesktopProviderName(provider, info.shortName);
   if (!isHttpUrl(info.loginUrl)) {
-    return { ok: false, message: dt("login.noLoginUrl", { name: info.shortName }) };
+    return { ok: false, message: dt("login.noLoginUrl", { name: displayName }) };
   }
 
   const result = await runLoginSession({
     provider,
-    shortName: info.shortName,
+    shortName: displayName,
     loginUrl: info.loginUrl,
     cookieDomains: info.cookieDomains,
     cookieSuccessKeys: info.cookieSuccessKeys,

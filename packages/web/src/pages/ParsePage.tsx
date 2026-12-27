@@ -35,7 +35,8 @@ import { useApp } from "../store";
 import type { ParsedUrl, ProviderId, RemoteFile, ShareParseResult } from "../../../core/src/types";
 import { cn, copyText, formatBytes, formatTime } from "../utils";
 import { useI18n } from "../i18n/context";
-import { tGlobal } from "../i18n/core";
+import { getActiveLocale, tGlobal } from "../i18n/core";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { FileKindIcon } from "../components/FileVisuals";
 import { EmptyState, GlassCard, InlineError, ModalCloseButton, ModalShell, SPRING_CRISP, useMouseGlow } from "../components/ui";
@@ -245,7 +246,7 @@ export function ParsePage() {
   );
 
   const handleDetectAndParse = useCallback(
-    async (rawText?: string) => {
+    async (rawText?: string, explicitPwd?: string) => {
       const content = (rawText ?? input).trim();
       if (!content) {
         toast("info", t("parse.pasteFirst"));
@@ -287,6 +288,9 @@ export function ParsePage() {
             setGlobalError(t("parse.noLinksDetected"));
             return;
           }
+        }
+        if (explicitPwd) {
+          toParse = toParse.map((d) => ({ ...d, pwd: d.pwd || explicitPwd }));
         }
         // 逐条解析（并发 3）
         const queue = [...toParse];
@@ -471,7 +475,7 @@ export function ParsePage() {
         targetDir: targetDir.trim() || undefined,
       });
       const n = res.tasks?.length || 0;
-      toast("success", t("parse.downloadCreatedToast", { count: n, dir: targetDir || settings.downloadDir, extra: res.message ? ` · ${res.message}` : "" }), t("accounts.startDownload"));
+        toast("success", t("parse.downloadCreatedToast", { count: n, dir: targetDir || settings.downloadDir, extra: res.message ? ` · ${localizedBackendText(res.message)}` : "" }), t("accounts.startDownload"));
       void refreshTasks();
       // 清除该条已选项，方便继续下下一批
       updateItem(it.key, (cur) => ({ ...cur, selected: new Set() }));
@@ -542,7 +546,7 @@ export function ParsePage() {
             targetDir: saveDir.trim() || "0",
           });
           okCount++;
-          toast("success", res.message || t("parse.saveOkToast", { count: res.savedCount, dir: res.targetDir || saveDir }), t("tr.saveSuccess"));
+        toast("success", (res.message ? localizedBackendText(res.message) : "") || t("parse.saveOkToast", { count: res.savedCount, dir: res.targetDir || saveDir }), t("tr.saveSuccess"));
           updateItem(key, (cur) => ({ ...cur, selected: new Set() }));
         } catch (e) {
           toast("error", errorMessage(e, t("parse.saveFailed")), t("parse.saveFailed"));
@@ -560,7 +564,7 @@ export function ParsePage() {
   const openHistory = (url: string, pwd?: string) => {
     setInput(url);
     setActiveUrl(url);
-    window.setTimeout(() => void handleDetectAndParse(pwd ? `${url} 提取码：${pwd}` : url), 40);
+    window.setTimeout(() => void handleDetectAndParse(url, pwd), 40);
   };
 
   // ── 统计 ────────────────────────────────────────────────────
@@ -1125,7 +1129,7 @@ function ParseResultCard({
                   className="icon-btn sm"
                   title={t("parse.copyShareLink")}
                   onClick={async () => {
-                    const ok = await copyText(res.pwd ? `${res.url} 提取码：${res.pwd}` : res.url);
+                    const ok = await copyText(res.pwd ? t("parse.shareCopyWithPwd", { url: res.url, pwd: res.pwd }) : res.url);
                     toast(ok ? "success" : "warning", ok ? t("parse.shareLinkCopied") : t("common.copyFailed"));
                   }}
                 >
@@ -1312,7 +1316,7 @@ function fileRows(
   // 文件夹在前、文件在后，按名称排序
   const sorted = [...files].sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return (a.name || "").localeCompare(b.name || "", "zh-CN");
+    return (a.name || "").localeCompare(b.name || "", getActiveLocale());
   });
   return sorted.map((f, idx) => {
     const checked = item.selected.has(f.id);

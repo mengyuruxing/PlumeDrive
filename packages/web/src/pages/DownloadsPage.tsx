@@ -8,6 +8,7 @@ import { api, errorMessage } from "../api";
 import { useApp } from "../store";
 import { cn, copyText, formatBytes, formatSpeed, formatTime, getDesktop } from "../utils";
 import { useI18n } from "../i18n/context";
+import { localizedBackendText } from "../i18n/backendText";
 import type { MessageKey } from "../i18n/core";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { Sparkline } from "../components/FileVisuals";
@@ -221,7 +222,7 @@ export function DownloadsPage() {
                       </div>
                     </div>
                     {task.error && (
-                      <div className="mt-2 text-xs" style={{ color: "#fb7185" }}>{t("dl.errorReason", { error: task.error })}</div>
+                      <div className="mt-2 text-xs" style={{ color: "#fb7185" }}>{t("dl.errorReason", { error: localizedBackendText(task.error) })}</div>
                     )}
                   </GlassCard>
                 </motion.div>

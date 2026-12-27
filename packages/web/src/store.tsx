@@ -46,7 +46,9 @@ import {
   type ParseHistoryItem,
 } from "./preview";
 import { clamp } from "./utils";
-import { tGlobal } from "./i18n/core";
+import { getActiveLocale, readPendingLocale, tGlobal } from "./i18n/core";
+import { localizedBackendText } from "./i18n/backendText";
+import { localizeProviderMeta, localizedProviderName, localizedProviderShortName } from "./i18n/providerCopy";
 
 export type PageId = "dashboard" | "parse" | "files" | "accounts" | "transfers" | "downloads" | "mcp" | "tools";
 
@@ -235,6 +237,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   onlineRef.current = backendOnline;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const languageRevRef = useRef(0);
   const pollTickRef = useRef(0);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const bootRef = useRef(false);
@@ -336,10 +339,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshSettings = useCallback(async () => {
+    const revAtStart = languageRevRef.current;
     try {
       const s = await api.settings();
       if (s && typeof s === "object") {
-        setSettings((prev) => ({ ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } }));
+        setSettings((prev) => {
+          const merged = { ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } };
+          // 本地语言变更后，旧请求的响应不能把语言覆盖回旧值
+          if (languageRevRef.current !== revAtStart && prev.language !== undefined) merged.language = prev.language;
+          const pendingLocale = readPendingLocale();
+          if (pendingLocale) merged.language = pendingLocale;
+          return merged;
+        });
         return s;
       }
       return null;
@@ -399,6 +410,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshAll = useCallback(async () => {
+    const revAtStart = languageRevRef.current;
     const [ov, prov, acc, tk, tr, st, mc, wd, mon] = await Promise.allSettled([
       api.overview(),
       api.providers(),
@@ -433,7 +445,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     if (st.status === "fulfilled" && st.value) {
       const s = st.value;
-      setSettings((prev) => ({ ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } }));
+      setSettings((prev) => {
+        const merged = { ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } };
+        if (languageRevRef.current !== revAtStart && prev.language !== undefined) merged.language = prev.language;
+        const pendingLocale = readPendingLocale();
+        if (pendingLocale) merged.language = pendingLocale;
+        return merged;
+      });
       anyOk = true;
       const extraMotion = (s as unknown as { motionEnabled?: unknown }).motionEnabled;
       if (typeof extraMotion === "boolean") {
@@ -514,7 +532,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           break;
         case "toast":
-          if (ev.message) toast(ev.level === "warning" ? "warning" : ev.level || "info", ev.message);
+          if (ev.message) toast(ev.level === "warning" ? "warning" : ev.level || "info", localizedBackendText(ev.message));
           break;
         default:
           break;
@@ -637,7 +655,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ── 设置保存 ────────────────────────────────────────────────
   const saveSettings = useCallback(
     async (patch: Partial<AppSettings>, opts?: { toast?: string | boolean }): Promise<AppSettings | null> => {
+      const revAtStart = languageRevRef.current;
+      const touchesLanguage = patch.language !== undefined;
       // 乐观更新（外观/滑杆即时反馈）
+      if (touchesLanguage) languageRevRef.current += 1;
       setSettings((prev) => ({
         ...prev,
         ...patch,
@@ -647,7 +668,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const next = await api.updateSettings(patch);
         if (next) {
-          setSettings((prev) => ({ ...prev, ...next, webdav: { ...prev.webdav, ...next.webdav }, mcp: { ...prev.mcp, ...next.mcp } }));
+          setSettings((prev) => {
+            const merged = { ...prev, ...next, webdav: { ...prev.webdav, ...next.webdav }, mcp: { ...prev.mcp, ...next.mcp } };
+            // 请求期间若发生了更新的本地语言切换（含其他并发设置写入），保留本地语言，避免旧响应回滚
+            if ((touchesLanguage ? languageRevRef.current !== revAtStart + 1 : languageRevRef.current !== revAtStart) && prev.language !== undefined) {
+              merged.language = prev.language;
+            }
+            const pendingLocale = readPendingLocale();
+            if (pendingLocale) merged.language = pendingLocale;
+            return merged;
+          });
           if (typeof opts?.toast === "string") toast("success", opts.toast);
           else if (opts?.toast === true) toast("success", tGlobal("app.settingsSaved"));
         }
@@ -670,10 +700,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const quickToggleTheme = useCallback(async () => {
     const current = resolveTheme(settingsRef.current.theme);
     const next = current === "dark" ? "light" : "dark";
+    const revAtStart = languageRevRef.current;
     setSettings((prev) => ({ ...prev, theme: next }));
     try {
       const saved = await api.updateSettings({ theme: next });
-      if (saved) setSettings((prev) => ({ ...prev, ...saved, webdav: { ...prev.webdav, ...saved.webdav }, mcp: { ...prev.mcp, ...saved.mcp } }));
+      if (saved) {
+        setSettings((prev) => {
+          const merged = { ...prev, ...saved, webdav: { ...prev.webdav, ...saved.webdav }, mcp: { ...prev.mcp, ...saved.mcp } };
+          if (languageRevRef.current !== revAtStart && prev.language !== undefined) merged.language = prev.language;
+          const pendingLocale = readPendingLocale();
+          if (pendingLocale) merged.language = pendingLocale;
+          return merged;
+        });
+      }
     } catch {
       /* 预览态：主题仅本地生效 */
     }
@@ -739,11 +778,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ── 派生工具 ────────────────────────────────────────────────
   const providerMeta = useCallback(
     (id: string | undefined | null): ProviderMeta => {
+      const activeLocale = getActiveLocale();
       if (!id) {
+        const directName = localizedProviderName("direct", tGlobal("accounts.capDirectDownload"), activeLocale);
+        const directShort = localizedProviderShortName("direct", "", activeLocale);
         return {
           id: "direct" as unknown as ProviderId,
-          name: tGlobal("accounts.capDirectDownload"),
-          shortName: tGlobal("accounts.capDirectDownload"),
+          name: directName,
+          shortName: directShort,
           color: "#94a3b8",
           gradient: ["#94a3b8", "#475569"],
           domain: "",
@@ -766,11 +808,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
       const found = providers.find((p) => p.id === id);
-      if (found) return found;
+      if (found) return localizeProviderMeta(found, activeLocale);
       return {
         id: id as ProviderId,
-        name: id,
-        shortName: id,
+        name: localizedProviderName(id, id, activeLocale),
+        shortName: localizedProviderShortName(id, id, activeLocale),
         color: "#94a3b8",
         gradient: ["#94a3b8", "#475569"],
         domain: "",

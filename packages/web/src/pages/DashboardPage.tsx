@@ -45,7 +45,7 @@ function AnimatedNumber({ value, decimals = 0, suffix }: { value: number; decima
 }
 
 export function DashboardPage() {
-  const { navigate, openAccountModal, providers, accounts, tasks, overview, mcpStatus, settings } = useApp();
+  const { navigate, openAccountModal, providers, providerMeta, accounts, tasks, overview, mcpStatus, settings } = useApp();
   const { t } = useI18n();
 
   const activeTasks = tasks.filter((t) => t.status === "downloading" || t.status === "queued");
@@ -190,7 +190,7 @@ export function DashboardPage() {
           ) : (
             <div style={{ display: "flex", flexDirection: "column" }}>
               {accounts.slice(0, 6).map((acc) => {
-                const meta = providers.find((p) => p.id === acc.provider);
+                const meta = providerMeta(acc.provider);
                 const ok = acc.status === "active";
                 return (
                   <div

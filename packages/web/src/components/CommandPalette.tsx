@@ -21,6 +21,7 @@ import { useApp, type PageId } from "../store";
 import { cn } from "../utils";
 import { useI18n } from "../i18n/context";
 import type { MessageKey } from "../i18n/core";
+import { localizeProviderMeta } from "../i18n/providerCopy";
 import { ProviderIcon } from "./ProviderIcon";
 
 interface CmdItem {
@@ -45,8 +46,9 @@ const PAGE_ITEMS: Array<{ id: PageId; labelKey: MessageKey; icon: React.ReactNod
 ];
 
 export function CommandPalette() {
-  const { commandOpen, setCommandOpen, navigate, openAccountModal, providers, accounts, parseText, toast } = useApp();
-  const { t } = useI18n();
+  const { commandOpen, setCommandOpen, navigate, openAccountModal, providers: rawProviders, accounts, parseText, toast } = useApp();
+  const { t, locale } = useI18n();
+  const providers = useMemo(() => rawProviders.map((p) => localizeProviderMeta(p, locale)), [rawProviders, locale]);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);

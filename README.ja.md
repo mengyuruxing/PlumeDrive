@@ -36,10 +36,16 @@ PlumeDrive は完全オープンソース（**AGPL-3.0-or-later**）のローカ
 「AI · MCP 連携」ページを開き、MCP サービスをオンにします（既定 `http://127.0.0.1:18923/mcp`）：
 1. **「OpenCode グローバル設定に一括書き込み」**をクリックします（OpenCode V2 公式の `mcp.servers` 形式で `~/.config/opencode/opencode.json` にマージ書き込みし、OAuth を無効化してツールを直接公開し、元のファイルを自動バックアップします）。**OpenCode は設定を自動でホットリロードするため再起動は不要です**。セッションで `/mcps` または `/reload` を入力すると接続状態を確認できます；
 2. または OpenCode（stdio）、Claude（`type: "http"`）、Cursor のタブに切り替え、対応形式の設定 JSON をそれぞれのクライアント設定ファイルに手動でコピーします。
-3. **プロンプトの手書きは不要**：MCP サーバーはハンドシェイク時に、標準の `instructions` フィールドを通じて完全なツール呼び出しルールを AI に自動で渡します（まず `parse_share` で `parseId` を取得してから `download_share` でダウンロード、`targetDir` を省略するとアプリ既定のダウンロードフォルダーを使う、ユーザーに Cookie を聞かなくてよい、など）。
+3. **プロンプトの手書きは不要**：MCP サーバーはハンドシェイク時に、標準の `instructions` フィールドを通じてルーティングと境界の簡潔なルールを AI に自動で渡します（「この PC にダウンロード」と「ドライブへ転存」の区別、まず `parse_share` で `parseId` を取得、`targetDir` を省略するとアプリ既定のダウンロードフォルダーを使用、ユーザーに Cookie を聞かなくてよい、など）。パラメータの詳細は各ツールの `description` に記載しています。
 
-AI が呼び出せるツール（自動で `plumedrive_` プレフィックスが付きます）：
-`list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`（自動保存コンテキスト・フォルダーの再帰展開・ローカルフォルダーへの直接ダウンロードとパス返却に対応） · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`。
+AI が呼び出せるツール（**12 個**、自動で `plumedrive_` プレフィックスが付きます。用途別）：
+- **アカウントと解析**：`list_accounts`（`includeProviders=true` で対応ストレージ、機能、アカウント数も返す）· `parse_share`（共有リンク/共有テキストを解析してファイル一覧と `parseId` を返す。`mode="detect"` ではリンク・マグネット・抽出コードのみ検出）· `list_share_folder`；
+- **この PC へダウンロード**：`download_share_to_local`（共有ファイルをローカルディスクへ直接保存。フォルダーは再帰展開し、ローカルパスを返す）· `download_direct`（HTTP/HTTPS 直リンクをローカルへ）· `download_drive_files`（ログイン済みドライブのファイルをローカルへ）；
+- **ドライブへ転存（ローカルにはダウンロードしない）**：`save_share_to_cloud`（共有ファイルを自分がログイン済みのドライブアカウントのフォルダーへ保存）；
+- **自分のドライブの閲覧と検索**：`list_drive_files` · `search_drive_files`；
+- **タスクとログイン**：`get_download_tasks` · `control_download_task` · `get_account_help`。
+
+> ツール面は 14 個から 12 個に集約しました：`detect_links` は `parse_share(mode="detect")` に、`list_providers` は `list_accounts(includeProviders=true)` に統合し、`download_share` / `save_share` は「ローカルへダウンロード」と「ドライブへ保存」を明確にするため `download_share_to_local` / `save_share_to_cloud` に改名しました。旧ツール名は非表示の互換エイリアスとして引き続き呼び出せます（旧い戻り値の形も維持）が、`tools/list` には表示されません。
 
 ## ダウンロードとインストール（Windows ポータブル版）
 

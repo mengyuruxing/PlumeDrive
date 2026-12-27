@@ -31,7 +31,8 @@ import type { AccountInfo, AuthKind, ProviderId, ProviderMeta, QrPollResult, QrS
 import { cn, copyText, getDesktop } from "../utils";
 import { useI18n } from "../i18n/context";
 import { tGlobal } from "../i18n/core";
-import { localizedProviderDescription, localizedProviderRisk, localizedProviderTips } from "../i18n/providerCopy";
+import { localizeProviderMeta, localizedProviderDescription, localizedProviderRisk, localizedProviderTips } from "../i18n/providerCopy";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "./ProviderIcon";
 import { ModalCloseButton, ModalShell, Segmented, SPRING_SOFT } from "./ui";
 
@@ -86,7 +87,7 @@ export function AddAccountModal({ onConnected }: Props) {
   const {
     accountModal,
     closeAccountModal,
-    providers,
+    providers: rawProviders,
     accounts,
     refreshAccounts,
     refreshProviders,
@@ -96,6 +97,7 @@ export function AddAccountModal({ onConnected }: Props) {
     openAccountModal,
   } = useApp();
   const { t, locale } = useI18n();
+  const providers = useMemo(() => rawProviders.map((p) => localizeProviderMeta(p, locale)), [rawProviders, locale]);
 
   const open = accountModal.open;
   const isDesktop = Boolean(getDesktop());
@@ -234,7 +236,7 @@ export function AddAccountModal({ onConnected }: Props) {
       setSuccess(acc);
       await refreshAccounts();
       const metaName = providers.find((p) => p.id === acc.provider)?.shortName || acc.provider;
-      toast("success", extraMsg || t("login.connectedToast", { provider: metaName, label: acc.label }), t("login.accountSavedTitle"));
+      toast("success", (extraMsg ? localizedBackendText(extraMsg) : "") || t("login.connectedToast", { provider: metaName, label: acc.label }), t("login.accountSavedTitle"));
       onConnected?.(acc);
       // 若预览态 providers 为空，顺手刷新一次
       if (!providers.length) void refreshProviders();
@@ -323,7 +325,7 @@ export function AddAccountModal({ onConnected }: Props) {
         if (res.status === "confirmed") {
           stopQr();
           if (res.account) {
-            await onConnectedAccount(res.account, res.message || t("login.qrSuccess"));
+            await onConnectedAccount(res.account, localizedBackendText(res.message) || t("login.qrSuccess"));
           } else {
             await refreshAccounts();
             toast("success", t("login.qrSuccess"));
@@ -341,7 +343,7 @@ export function AddAccountModal({ onConnected }: Props) {
           return;
         }
         if (res.status === "expired" || res.status === "error") {
-          setQrErr(res.status === "error" ? res.message || t("login.qrFailed") : "");
+          setQrErr(res.status === "error" ? (res.message ? localizedBackendText(res.message) : t("login.qrFailed")) : "");
           stopQr();
           return;
         }
@@ -971,7 +973,7 @@ export function AddAccountModal({ onConnected }: Props) {
                                     )}
                                   </div>
                                   {qr.message && qrStatus === "waiting" && (
-                                    <div style={{ fontSize: 11.5, color: "var(--text-3)", textAlign: "center" }}>{qr.message}</div>
+                                    <div style={{ fontSize: 11.5, color: "var(--text-3)", textAlign: "center" }}>{localizedBackendText(qr.message)}</div>
                                   )}
                                 </>
                               )}
@@ -990,7 +992,7 @@ export function AddAccountModal({ onConnected }: Props) {
                                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                                   <div className="field">
                                     <label className="field-label" htmlFor="ol-url">
-                                      {t("login.serviceUrlLabel")} <span style={{ color: "var(--text-3)", fontWeight: 500 }}>（{t("login.openlistAddrNote")}）</span>
+                                      {t("login.serviceUrlLabel")} <span style={{ color: "var(--text-3)", fontWeight: 500 }}>({t("login.openlistAddrNote")})</span>
                                     </label>
                                     <input
                                       id="ol-url"
@@ -1003,7 +1005,7 @@ export function AddAccountModal({ onConnected }: Props) {
                                   </div>
                                   <div className="field">
                                     <label className="field-label" htmlFor="ol-token">
-                                      Token <span style={{ color: "var(--text-3)", fontWeight: 500 }}>（{t("login.openlistTokenNote")}）</span>
+                                      Token <span style={{ color: "var(--text-3)", fontWeight: 500 }}>({t("login.openlistTokenNote")})</span>
                                     </label>
                                     <input
                                       id="ol-token"
@@ -1035,7 +1037,7 @@ export function AddAccountModal({ onConnected }: Props) {
                                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                                     <div className="field">
                                       <label className="field-label" htmlFor="dav-user">
-                                        {t("settings.username")} <span style={{ color: "var(--text-3)", fontWeight: 500 }}>（{t("login.optionalKeepEmpty")}）</span>
+                                        {t("settings.username")} <span style={{ color: "var(--text-3)", fontWeight: 500 }}>({t("login.optionalKeepEmpty")})</span>
                                       </label>
                                       <input
                                         id="dav-user"
@@ -1048,7 +1050,7 @@ export function AddAccountModal({ onConnected }: Props) {
                                     </div>
                                     <div className="field">
                                       <label className="field-label" htmlFor="dav-pass">
-                                        {t("settings.password")} <span style={{ color: "var(--text-3)", fontWeight: 500 }}>（{t("login.optionalKeepEmpty")}）</span>
+                                        {t("settings.password")} <span style={{ color: "var(--text-3)", fontWeight: 500 }}>({t("login.optionalKeepEmpty")})</span>
                                       </label>
                                       <div style={{ position: "relative" }}>
                                         <input

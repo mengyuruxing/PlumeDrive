@@ -8,6 +8,7 @@ import { api, errorMessage } from "../api";
 import { useApp } from "../store";
 import { cn, formatTime, timeAgo } from "../utils";
 import { useI18n } from "../i18n/context";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, GlassCard, ModalCloseButton, ModalShell, ProgressBar, Segmented, SPRING_SOFT } from "../components/ui";
 
@@ -74,9 +75,9 @@ export function TransfersPage() {
           targetAccountId,
           targetDir: targetDir.trim() || "0",
         });
-        if (!res.ok) throw new Error(res.message || t("tr.saveNotSuccess"));
+        if (!res.ok) throw new Error((res.message ? localizedBackendText(res.message) : "") || t("tr.saveNotSuccess"));
         okCount++;
-        setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "ok", message: res.message || t("tr.saveSuccess") } : l));
+        setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "ok", message: (res.message ? localizedBackendText(res.message) : "") || t("tr.saveSuccess") } : l));
       } catch (e) {
         setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "fail", message: errorMessage(e) } : l));
       }
@@ -225,7 +226,7 @@ export function TransfersPage() {
                     <span className={cn("pill sm", task.status === "completed" ? "green" : task.status === "failed" ? "red" : "blue")}>{task.status === "completed" ? t("status.completed") : task.status === "failed" ? t("status.failed") : t("status.running")}</span>
                   </div>
                   <ProgressBar value={task.progress} className="mt-2" tone={task.status === "failed" ? "red" : task.status === "completed" ? "green" : "accent"} />
-                  <div className="text-xs text-2 mt-2 flex justify-between"><span>{task.detail || task.error}</span><span>{timeAgo(task.createdAt)}</span></div>
+                  <div className="text-xs text-2 mt-2 flex justify-between"><span>{localizedBackendText(task.detail || task.error)}</span><span>{timeAgo(task.createdAt)}</span></div>
                 </div>
               ))}
             </div>
@@ -257,7 +258,7 @@ export function TransfersPage() {
                       <div className="text-xs text-3 truncate mono" style={{ maxWidth: 280 }}>{m.url}</div>
                     </td>
                     <td className="num">{t("tr.everyMinutes", { count: m.intervalMinutes })}</td>
-                    <td className="text-xs text-2" style={{ maxWidth: 240 }}>{m.lastStatus || t("tr.notRunYet")}</td>
+                    <td className="text-xs text-2" style={{ maxWidth: 240 }}>{localizedBackendText(m.lastStatus) || t("tr.notRunYet")}</td>
                     <td>
                       <button className={cn("btn btn-sm", m.enabled ? "btn-primary" : "btn-ghost")} onClick={() => void api.saveMonitor({ ...m, enabled: !m.enabled }).then(() => refreshMonitors())}>
                         {m.enabled ? t("common.enabled") : t("common.disabled")}

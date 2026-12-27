@@ -29,7 +29,8 @@ import type { AccountInfo, ProviderId, ProviderMeta, RemoteFile } from "../../..
 import { cn, copyText, formatBytes, formatTime, timeAgo } from "../utils";
 import { useI18n } from "../i18n/context";
 import { tGlobal } from "../i18n/core";
-import { localizedProviderDescription, localizedProviderTips } from "../i18n/providerCopy";
+import { localizeProviderMeta, localizedProviderDescription, localizedProviderTips } from "../i18n/providerCopy";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { FileKindIcon } from "../components/FileVisuals";
 import { EmptyState, GlassCard, InlineError, ModalCloseButton, ModalShell, SPRING_CRISP, useMouseGlow } from "../components/ui";
@@ -61,14 +62,15 @@ function authLabel(auth: AccountInfo["authMethod"]): string {
 export function AccountsPage() {
   const {
     accounts,
-    providers,
+    providers: rawProviders,
     refreshAccounts,
     openAccountModal,
     navigate,
     toast,
     backendOnline,
   } = useApp();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const providers = useMemo(() => rawProviders.map((p) => localizeProviderMeta(p, locale)), [rawProviders, locale]);
 
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -110,7 +112,7 @@ export function AccountsPage() {
       const next = await api.verifyAccount(acc.id);
       await refreshAccounts();
       if (next?.status === "active") toast("success", t("accounts.verifyOk", { label: next.label }));
-      else toast("warning", t("accounts.verifyWarn", { label: next.label, message: next?.statusMessage || t("accounts.loginAbnormal") }), t("common.needRelogin"));
+      else toast("warning", t("accounts.verifyWarn", { label: next.label, message: next?.statusMessage ? localizedBackendText(next.statusMessage) : t("accounts.loginAbnormal") }), t("common.needRelogin"));
     } catch (e) {
       toast("error", errorMessage(e, t("accounts.verifyFailed")));
       void refreshAccounts();
@@ -329,7 +331,7 @@ export function AccountsPage() {
             <option value="">{t("accounts.autoSelectAccount")}</option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.label}（{providers.find((p) => p.id === a.provider)?.shortName || a.provider}）
+                {a.label} · {providers.find((p) => p.id === a.provider)?.shortName || a.provider}
               </option>
             ))}
           </select>
@@ -657,7 +659,7 @@ function AccountCard({
             <span className="pill xs gray">{authLabel(acc.authMethod)}</span>
           </div>
         </div>
-        <span className={cn("pill sm", st.cls)} title={acc.statusMessage || st.label}>
+        <span className={cn("pill sm", st.cls)} title={localizedBackendText(acc.statusMessage) || st.label}>
           <span className={cn("dot", st.dot)} style={{ width: 6, height: 6 }} />
           {st.label}
         </span>
@@ -674,7 +676,7 @@ function AccountCard({
 
       {acc.statusMessage && acc.status !== "active" && (
         <div style={{ fontSize: 11.5, color: acc.status === "expired" ? "#f87171" : "var(--text-3)", lineHeight: 1.5, wordBreak: "break-word" }}>
-          {acc.statusMessage}
+          {localizedBackendText(acc.statusMessage)}
         </div>
       )}
 

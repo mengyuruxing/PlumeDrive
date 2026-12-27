@@ -322,7 +322,7 @@ export const zhCN = {
   "mcp.aiPromptNoAuth": "鉴权：无需鉴权（仅监听本机回环地址）",
   "mcp.aiPromptClientJson": "客户端配置文件 JSON：",
   "mcp.aiPromptStep2": "## 2. 工具调用规范",
-  "mcp.aiPromptFallbackInstructions": "连接后使用 MCP 工具列表中的 parse_share、download_share、list_accounts 等工具；先 parse_share 拿 parseId，再用 download_share 下载。",
+  "mcp.aiPromptFallbackInstructions": "连接后使用 MCP 工具列表中的 parse_share、download_share_to_local、save_share_to_cloud、list_accounts 等工具；先用 parse_share 获取 parseId，下载到本地用 download_share_to_local，转存到网盘用 save_share_to_cloud。",
 
   // 扩展与设置页
   "settings.subtitle": "所有配置保存在你本机的加密配置库中，修改即时生效",
@@ -747,6 +747,8 @@ export const zhCN = {
   "guideTip.public1": "此类链接无需登录：直接到「极速解析」粘贴公开分享链接或 HTTP 直链即可解析。",
   "guideTip.public2": "请确保分享权限为「知道链接的任何人可查看」，受地区或配额限制的链接以官方返回为准。",
   "guideTip.security": "所有凭证只在本机加密保存，不会上传到第三方服务器；分享链接也可随时在「极速解析」直接解析下载。",
+  "parse.shareCopyWithPwd": "{url} 提取码：{pwd}",
+  "guideTip.cookieFields": "在浏览器打开 {domain} 并登录 {name}，按 F12 → Network 复制请求头里的 Cookie；关键字段：{keys}。",
 } as const;
 
 export type MessageKey = keyof typeof zhCN;

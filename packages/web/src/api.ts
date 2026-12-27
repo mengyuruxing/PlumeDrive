@@ -25,6 +25,7 @@ import type {
   WebDavStatus,
 } from "../../core/src/types";
 import { tGlobal } from "./i18n/core";
+import { localizedBackendText } from "./i18n/backendText";
 
 export type DesktopBridgeLike = NonNullable<Window["plumeDesktop"]>;
 
@@ -150,7 +151,8 @@ async function request<T>(method: string, path: string, body?: unknown, opts?: {
     if (!res.ok) {
       const errObj = (data as { error?: { code?: string; message?: string } } | undefined)?.error;
       const code = errObj?.code || `HTTP_${res.status}`;
-      const message = errObj?.message || (typeof data === "string" && data ? data : tGlobal("api.httpFailed", { status: res.status }));
+      const serverMessage = errObj?.message || (typeof data === "string" && data.trim() ? data : "");
+      const message = serverMessage ? localizedBackendText(serverMessage) : tGlobal("api.httpFailed", { status: res.status });
       throw new ApiError(code, message, res.status);
     }
     return data as T;

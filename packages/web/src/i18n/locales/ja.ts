@@ -313,7 +313,7 @@ export const ja: Record<MessageKey, string> = {
   "mcp.aiPromptNoAuth": "認証：不要（ローカルループバックのみで待機）",
   "mcp.aiPromptClientJson": "クライアント設定 JSON：",
   "mcp.aiPromptStep2": "## 2. ツール呼び出しルール",
-  "mcp.aiPromptFallbackInstructions": "接続後は MCP ツール一覧の parse_share、download_share、list_accounts などを使用します。まず parse_share で parseId を取得し、次に download_share でダウンロードしてください。",
+  "mcp.aiPromptFallbackInstructions": "接続後は MCP ツール一覧の parse_share、download_share_to_local、save_share_to_cloud、list_accounts などを使用します。まず parse_share で parseId を取得し、ローカルへのダウンロードは download_share_to_local、ストレージへの保存は save_share_to_cloud を使います。",
 
   "settings.subtitle": "すべての設定はこの端末の暗号化設定ライブラリに保存され、変更は直ちに反映されます",
   "lang.title": "表示言語 / Language",
@@ -732,4 +732,6 @@ export const ja: Record<MessageKey, string> = {
   "guideTip.public1": "このタイプのリンクはログイン不要です。「高速解析」に公開共有リンクや HTTP 直リンクを貼り付けるだけで解析できます。",
   "guideTip.public2": "共有設定が「リンクを知っている全員が閲覧可能」になっているか確認してください。地域や割り当て制限があるリンクは公式の返答に従います。",
   "guideTip.security": "認証情報はすべてこの端末にのみ暗号化保存され、外部サーバーへアップロードされません。共有リンクはいつでも「高速解析」に直接貼って解析・ダウンロードできます。",
+  "parse.shareCopyWithPwd": "{url} password: {pwd}",
+  "guideTip.cookieFields": "ブラウザで {domain} を開いて {name} にログインし、F12 → Network で Cookie リクエストヘッダーをコピーします。主要フィールド：{keys}。",
 };
