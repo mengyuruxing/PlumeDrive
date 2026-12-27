@@ -94,22 +94,21 @@ ESM 导入路径均相对 `packages/core/src/`：
 5. `services/webdav.ts` → `export class WebDavServer { constructor(); start(opts: { host: string; port: number; rootDir: string; username: string; password: string }): Promise<string>; stop(): Promise<void>; isRunning(): boolean; url(): string | undefined }`
    - 用 `node:http` 实现 Basic Auth + OPTIONS/PROPFIND(GET/HEAD/PUT/MKCOL/MOVE/DELETE)，路径规范化并校验不逃出 `rootDir`。支持 Windows 映射网络驱动器的基本 XML 响应格式（含 `DAV: multistatus`、`resourcetype`、`collection`、`getcontentlength`、`getlastmodified`）。
 6. `mcp/tools.ts` + `mcp/server.ts` + `mcp/stdio.ts`：
-   - `mcp/tools.ts`：`export function listPlumeMcpTools(): McpToolInfo[]` 和 `export function createMcpServer(getFacade: () => CoreFacade, onLog?: (e: McpLogEntry) => void): McpServer`（每次或共享注册工具，读取本地已安装的 `@modelcontextprotocol/sdk` 的 `.d.ts` 确认 `McpServer` 构造参数、`registerTool` 签名和 zod 版本兼容方式，zod 已安装 `^3.25.76`）。
-   - 工具名（简洁，无厂商前缀，OpenCode 会自动加 `plumedrive_` 前缀）：
-     - `list_providers`：列出支持的网盘及能力、已登录账号数
-     - `list_accounts`：列出账号（参数 `provider?: string`）
-     - `detect_links`：识别整段文本里的网盘链接与提取码（参数 `text: string`）
-     - `parse_share`：解析分享链接/文案（参数 `text: string`（链接或整段文案）、`pwd?: string`、`accountId?: string`），返回精简文件列表（含 `id,name,isDir,size`）和 `parseId`，并提示下一步用 `download_share` / `save_share`
+   - `mcp/tools.ts`：`export function listPlumeMcpTools(): McpToolInfo[]` 和 `export function createMcpServer(getFacade: () => CoreFacade, onLog?: (e: McpLogEntry) => void): Server`（使用 `@modelcontextprotocol/sdk/server/index.js` 的低层 `Server` 显式注册 `tools/list` / `tools/call`；工具入参用 zod 校验，`TOOL_SUMMARIES` 与真实工具定义共用同一份元数据，兼容别名见 `LEGACY_TOOL_ALIASES`）。
+   - 对外规范工具共 **12 个**（简洁，无厂商前缀，OpenCode 会自动加 `plumedrive_` 前缀）：
+     - `list_accounts`：列出已登录账号（参数 `provider?: string`）；传 `includeProviders: true` 时同时返回所有支持的网盘平台、各自能力（`capabilities`）、登录方式与账号数（原 `list_providers` 已并入）
+     - `parse_share`：解析分享链接/文案（参数 `text: string`（链接或整段文案）、`pwd?: string`、`accountId?: string`、`mode?: "parse" | "detect"`（默认 `parse`））；`mode="detect"` 时只识别整段文案里的网盘链接、磁铁与提取码，不做解析（原 `detect_links` 已并入）；`parse` 模式返回精简文件列表（含 `id,name,isDir,size`）和 `parseId`，并提示下一步用 `download_share_to_local` / `save_share_to_cloud`
      - `list_share_folder`：列分享子目录（`parseId`, `folderId?`）
-     - `download_share`：下载分享文件到本机硬盘（`parseId: string`、`fileIds: string[]`（传 `["*"]` 下载全部，文件夹自动展开）、`targetDir?: string`、`wait?: boolean`（默认 true，最多等 `timeoutSeconds` 默认 600 秒）、`timeoutSeconds?: number`）。返回每个文件的本地完整路径 `savePath`、大小、状态（已完成的明确写「文件已下载到本地」；未完成的给 `taskId` 供后续查询）。
-     - `download_direct`：下载 HTTP 直链（`url`、`fileName?`、`targetDir?`、`wait?`、`timeoutSeconds?`）
-     - `save_share`：转存分享到自己网盘（`parseId`、`fileIds`（支持 `["*"]`）、`targetAccountId`、`targetDir`）
+     - `download_share_to_local`：**下载到本地电脑（不是转存网盘）**，下载分享文件到本机硬盘（`parseId: string`、`fileIds: string[]`（传 `["*"]` 下载全部，文件夹自动展开）、`targetDir?: string`、`wait?: boolean`（默认 true，最多等 `timeoutSeconds` 默认 600 秒）、`timeoutSeconds?: number`）。返回每个文件的本地完整路径 `savePath`、大小、状态（已完成的明确写「文件已下载到本地」；未完成的给 `taskId` 供后续查询）。旧名 `download_share` 保留为隐藏兼容别名。
+     - `download_direct`：**下载到本地电脑**，下载 HTTP 直链（`url`、`fileName?`、`targetDir?`、`wait?`、`timeoutSeconds?`）
+     - `save_share_to_cloud`：**转存到网盘（不下载到本地电脑）**，把分享内容保存到自己已登录的网盘账号目录（`parseId`、`fileIds`（支持 `["*"]`）、`targetAccountId`、`targetDir`）。旧名 `save_share` 保留为隐藏兼容别名。
      - `list_drive_files`：列自己网盘文件（`accountId`、`folderId?`）
-     - `download_drive_files`：下载自己网盘文件到本地（`accountId`、`fileIds`、`targetDir?`、`wait?`、`timeoutSeconds?`）
+     - `download_drive_files`：**下载到本地电脑**，下载自己网盘文件到本机（`accountId`、`fileIds`、`targetDir?`、`wait?`、`timeoutSeconds?`）
      - `search_drive_files`：搜索网盘文件（`accountId`、`keyword`）
-     - `get_download_tasks`：查询下载任务进度（`taskId?: string`；返回进度百分比、速度 MB/s、本地路径、错误原因）
-     - `control_download_task`：控制下载（`taskId`、`action`: `pause|resume|cancel|retry`）
+     - `get_download_tasks`：查询本机下载任务进度（`taskId?: string`；返回进度百分比、速度 MB/s、本地路径、错误原因）
+     - `control_download_task`：控制本地下载（`taskId`、`action`: `pause|resume|cancel|retry`）
      - `get_account_help`：返回各网盘支持的登录方式与分步指引（让 AI 能引导用户去登录）
+   - **隐藏兼容别名**：`detect_links`（映射到 `parse_share(mode="detect")`）、`list_providers`（映射到 `list_accounts(includeProviders=true)`）、`download_share`（映射到 `download_share_to_local`）、`save_share`（映射到 `save_share_to_cloud`）不出现在 `tools/list`，但直接 `tools/call` 旧名字仍可调用，避免既有客户端与提示词立即失效；`initialize` 的 `instructions` 已精简为路由与边界规则（不重复工具参数细节），并注明旧名到新用法的对应关系。
    - 每次工具调用记录一条 `McpLogEntry`（id, time, tool, summary（参数摘要，不含 cookie/token）, ok, durationMs）并调用 `onLog`；出错时工具返回 `{ content: [{ type: "text", text: JSON.stringify({ error: message }) }], isError: true }`，不要直接抛崩 transport。
    - `mcp/server.ts`：`export class PlumeMcpServer { constructor(deps: { getFacade: () => CoreFacade; onLog?: (entry: McpLogEntry) => void }); start(opts: { host: string; port: number; token?: string }): Promise<string>; stop(): Promise<void>; isRunning(): boolean; url(): string | undefined; sessionCount(): number }` —— 用 `node:http.createServer` 提供 `POST/GET/DELETE /mcp`（Streamable HTTP，支持无状态模式 `sessionIdGenerator: undefined` 以兼容 OpenCode，若用会话模式则正确维护 transport 映射并处理 DELETE/会话头）、`GET /health` 返回 JSON；非 `/mcp` 路径 404；设好 CORS 头；若 `token` 非空校验 `Authorization: Bearer <token>` 或 query `access_token`；端口被占用抛清晰中文错误。
    - `mcp/stdio.ts`：可独立 `tsx packages/core/src/mcp/stdio.ts` 运行，通过 `StdioServerTransport` 启动，内部用一个轻量 `HttpFacade`（只实现 MCP 工具调用的方法，请求 `process.env.PLUME_API_URL || "http://127.0.0.1:8787"` 的 REST 接口）桥接同一个 `createMcpServer`。

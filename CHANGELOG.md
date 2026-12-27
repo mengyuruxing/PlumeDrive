@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### 变更：MCP 工具面收敛（14 → 12）与“下载到本地 / 转存网盘”区分
+
+- **合并重复工具（对外工具 14 → 12）**：`detect_links` 并入 `parse_share`（新增 `mode: "detect"`，只识别整段文案里的网盘分享链接、磁铁与提取码，不做解析）；`list_providers` 并入 `list_accounts`（新增 `includeProviders?: boolean`，默认 false 维持原账号数组返回，true 时返回 `{ accounts, providers }`，包含各平台 `capabilities` / `authMethods` / `accountCount`）。
+- **强化下载到本地与转存网盘的命名/描述区分**：`download_share` 更名为 `download_share_to_local`，`save_share` 更名为 `save_share_to_cloud`；`download_share_to_local` / `download_direct` / `download_drive_files` 的标题与描述统一标注“【下载到本地电脑，不是转存】”，`save_share_to_cloud` 标注“【转存到网盘，不下载到本地电脑】”并与前者互相指引，降低模型选错概率。
+- **隐藏兼容别名**：`detect_links` / `list_providers` / `download_share` / `save_share` 不再出现在 `tools/list`（不占对外工具数量），但直接 `tools/call` 旧名字仍会路由到新工具并转换参数（`detect_links` 自动注入 `mode: "detect"`，`list_providers` 自动注入 `includeProviders: true`），既有客户端与提示词不会立即失效。
+- **精简 initialize instructions**：从约 1316 字符精简到约 785 字符（约减少 40%），去掉与工具 `description` 重复的入参签名与返回值细节，只保留安全边界、下载/转存路由、解析流程、后台任务与登录指引，并注明旧工具名到新用法的对应关系。
+- **MCP 服务实现保持协议兼容**：`createMcpServer` 改用 SDK 低层 `Server` 显式声明 `tools/list` 与 `tools/call`（工具入参继续由 zod 校验、调用日志继续写入 `McpLogEntry`）；`/api/mcp/status` 的 `toolCount` / `tools` 与 `listPlumeMcpTools()` 共用同一份工具元数据，避免摘要与真实工具清单漂移。
+
+### 测试与文档
+
+- 新增 `packages/core/tests/mcp-tools.test.ts`（7 条，核心单元测试由 120 项增至 **127 项**）：覆盖 12 个规范工具与摘要清单及 Web 预览清单一致性、4 个旧工具名不再出现在 `tools/list`、instructions 精简与新旧用法提示、`parse_share(mode="detect")`、`list_accounts(includeProviders=true)`、下载/转存命名与描述区分、4 个兼容别名的实际调用、参数校验失败/未知工具/运行时错误与调用日志。
+- `scripts/smoke-api.mjs` 改为调用 `parse_share(mode="detect")` 并断言 `tools/list` 恰好 12 个且不含旧名；`scripts/test-downloads-suite.cjs` 的 MCP 辅助工具用例改为验证 `parse_share(mode="detect")`、`list_accounts(includeProviders=true)` 与 `get_account_help`。
+- 同步更新 `README.md` 的 MCP 部分与测试计数、`docs/providers.md`（新增“MCP 工具与网盘能力的对应”一节并更新测试计数）、`CONTRIBUTING.md` 与 `ROADMAP.md` 的工具数/测试计数；同步 `packages/web/src/preview.ts` 的离线预览工具清单（12 个规范工具）与 `API_CONTRACT.md` 的 MCP 工具说明（新工具数、下载/转存命名与隐藏兼容别名）。
+
+### 验证记录
+
+- 环境：Windows 11 x64（10.0.26100）、Node.js v24.22.3、pnpm 12.8.1；`pnpm check`（全仓 typecheck + 核心单测 **127/127**）、`pnpm test:downloads`（**33/33**）与 `pnpm build`（web 构建 + `dist-bundle` 打包 + desktop `tsc`）均退出码 0 通过。
+- 打包后内核实测：`/api/mcp/status` 的 `toolCount = 12` 且工具名与新清单一致；MCP `initialize` 返回 instructions 长度 785 字符；`tools/list` 返回 12 个规范工具（不含旧名）；`parse_share(mode="detect")` 正确识别文案链接；旧工具名 `list_providers` 直接调用成功并返回 17 个平台（隐藏兼容别名生效）。
+
 ## [0.3.2] - 2026-12-27
 
 ### 版本号

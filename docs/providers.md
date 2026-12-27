@@ -94,9 +94,20 @@
 - 已知限制：只支持「知道链接的任何人」可查看的公开分享；仅限组织或特定人员的链接会提示需要登录；
   Graph 匿名接口有调用频率限制，短时间大量解析可能触发限流。
 
-## 三、测试方式
+## 三、MCP 工具与网盘能力的对应
 
-- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts` 等共 120 条（含上游限流退避/过期换链、更新下载进度上报与慢网总预算、侧边栏版本胶囊与版本一致性守卫、审查、复查与最终复核修复回归），
+MCP 工具面共 **12 个**，能力判断以 `ProviderMeta.capabilities` 为准（可用 `list_accounts({ includeProviders: true })` 查看所有平台的 `capabilities` 与已登录账号数）：
+
+- **解析分享**：`parse_share`（`mode="detect"` 只识别文案里的网盘链接、磁铁与提取码，不解析）；子目录用 `list_share_folder`。支持 `parseShare` 的网盘见上表；`direct` 也可解析任意 http(s) 直链。
+- **下载到本地电脑**：`download_share_to_local`（分享文件，需要 `capabilities.getDownloadLink` 与 `capabilities.directLocalDownload`；天翼云盘 `directLocalDownload: false` 会明确提示先转存）、`download_drive_files`（个人盘文件，需要 `listOwnFiles` / `getDownloadLink`）、`download_direct`（任意 http(s) 直链）。
+- **转存到网盘（不下载到本地）**：`save_share_to_cloud`，仅当 `capabilities.saveShare` 为真时可用；天翼云盘、Google Drive、OneDrive、通用直链、OpenList、WebDAV 等 `saveShare: false` 的网盘会给出明确提示而不是静默失败。目标账号与目录通过 `list_accounts` 查询。
+- **浏览/搜索个人盘**：`list_drive_files`、`search_drive_files` 依据 `capabilities.listOwnFiles` / `capabilities.search`；OpenList、WebDAV 等桥接存储按各自适配器能力提供。
+- **任务与登录**：`get_download_tasks`、`control_download_task` 管理本地下载任务；`get_account_help` 返回各网盘的登录方式、登录地址、分步指引与风险提示。
+- **旧工具名兼容**：`detect_links`、`list_providers`、`download_share`、`save_share` 作为隐藏兼容别名保留（不出现在 `tools/list`，分别路由到 `parse_share(mode="detect")`、`list_accounts(includeProviders=true)`、`download_share_to_local`、`save_share_to_cloud`）。
+
+## 四、测试方式
+
+- 单元测试：`packages/core/tests/adapters.test.ts`、`packages/core/tests/intl-adapters.test.ts` 与 `packages/core/tests/mcp-tools.test.ts` 等共 127 条（含上游限流退避/过期换链、更新下载进度上报与慢网总预算、侧边栏版本胶囊与版本一致性守卫、MCP 工具面收敛/兼容别名/instructions 守卫、审查、复查与最终复核修复回归），
   用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、链接识别与注册表。
 - 下载套件：`scripts/test-downloads-suite.cjs` 共 33 个隔离下载用例（含阿里云盘 / 天翼云盘 / Google Drive / OneDrive / 通用直链新增网盘用例与默认拒绝内网/跨账号/不存在账号保护用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
   Google Drive / OneDrive 的公网 API 映射到本机 mock；其中 OneDrive 用例完整走通「短链解析 → 子目录 → 下载到本地 → SHA-256 校验」。

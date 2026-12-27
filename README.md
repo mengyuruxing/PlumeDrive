@@ -33,10 +33,16 @@ PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面
 打开「AI · MCP 接入」页，开启 MCP 服务（默认 `http://127.0.0.1:18923/mcp`）后：
 1. 点击 **「一键写入 OpenCode 全局配置」**（按 OpenCode V2 官方 `mcp.servers` 格式合并写入 `~/.config/opencode/opencode.json`、关闭 OAuth、直接暴露工具，并自动备份原文件）。**OpenCode 会自动热加载配置，无需重启**，在会话中输入 `/mcps` 或 `/reload` 即可查看连接状态；
 2. 或者切换到 OpenCode（stdio）、Claude（`type: "http"`）或 Cursor 标签，手动复制对应格式的配置 JSON 写入各客户端配置文件。
-3. **无需手写提示词**：MCP 服务在握手时通过标准 `instructions` 字段自动向 AI 下发完整工具调用规范（先 `parse_share` 拿 `parseId` 再 `download_share` 下载、`targetDir` 不传默认走软件默认下载目录、无需向用户索要 Cookie 等）。
+3. **无需手写提示词**：MCP 服务在握手时通过标准 `instructions` 字段自动向 AI 下发精简后的路由与边界规则（区分“下载到本地电脑”与“转存到网盘”、先 `parse_share` 拿 `parseId`、`targetDir` 不传默认走软件默认下载目录、无需向用户索要 Cookie 等）；参数细节由各工具的 `description` 提供。
 
-AI 可调用工具（自动带 `plumedrive_` 前缀）：
-`list_providers` · `list_accounts` · `detect_links` · `parse_share` · `list_share_folder` · `download_share`（支持自动转存上下文、递归展开文件夹、直接下载到本机目录并返回本地路径） · `download_direct` · `save_share` · `list_drive_files` · `download_drive_files` · `search_drive_files` · `get_download_tasks` · `control_download_task` · `get_account_help`。
+AI 可调用工具（**12 个**，自动带 `plumedrive_` 前缀，按使用场景分组）：
+- **账号与解析**：`list_accounts`（`includeProviders=true` 时同时返回支持的网盘平台、能力与账号数）· `parse_share`（解析分享链接/整段文案，返回文件列表与 `parseId`；`mode="detect"` 时只识别文案里的网盘链接、磁铁与提取码，不解析）· `list_share_folder`；
+- **下载到本地电脑**：`download_share_to_local`（把分享文件直接下载到本机硬盘，文件夹自动递归展开，返回本地完整路径）· `download_direct`（HTTP/HTTPS 直链下载到本机）· `download_drive_files`（把已登录网盘里的文件下载到本机）；
+- **转存到网盘（不下载到本地）**：`save_share_to_cloud`（把分享文件保存到自己已登录的网盘账号目录）；
+- **浏览与搜索自己的网盘**：`list_drive_files` · `search_drive_files`；
+- **任务与登录**：`get_download_tasks` · `control_download_task` · `get_account_help`。
+
+> 工具面已从 14 个收敛为 12 个：`detect_links` 并入 `parse_share(mode="detect")`，`list_providers` 并入 `list_accounts(includeProviders=true)`；`download_share` / `save_share` 更名为 `download_share_to_local` / `save_share_to_cloud` 以强化“下载到本地”与“转存网盘”的区分。旧工具名仍作为隐藏兼容别名可直接调用，但不再出现在 `tools/list` 中。
 
 ## 下载与安装（Windows 免安装便携版）
 
@@ -89,12 +95,12 @@ node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```bash
 pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
 pnpm typecheck          # 全仓 TypeScript 类型检查
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、下载进度上报与总预算、版本胶囊与版本一致性守卫、限流退避与过期换链、新增网盘适配器契约与安全回归等（120 项）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、下载进度上报与总预算、版本胶囊与版本一致性守卫、MCP 工具面收敛与兼容别名、限流退避与过期换链、新增网盘适配器契约与安全回归等（127 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
 pnpm test:downloads     # 自动先打包内核，再跑 33 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```
 
-`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，阿里云盘（分享解析 + 提取码 + 子目录 + 下载 + 转存 + 账号校验 + Cookie 粘贴登录 + 默认 targetDir=0 归一化）、天翼云盘（分享码/提取码 + 登录风控 + 分享下载明确提示）、Google Drive（文件夹解析 + 子目录 + 单文件 HEAD 元数据）、OneDrive（1drv.ms 短链 + 子目录 + 下载校验）与通用直链的离线合成 mock，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
+`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，阿里云盘（分享解析 + 提取码 + 子目录 + 下载 + 转存 + 账号校验 + Cookie 粘贴登录 + 默认 targetDir=0 归一化）、天翼云盘（分享码/提取码 + 登录风控 + 分享下载明确提示）、Google Drive（文件夹解析 + 子目录 + 单文件 HEAD 元数据）、OneDrive（1drv.ms 短链 + 子目录 + 下载校验）与通用直链的离线合成 mock，并通过真实 MCP Streamable HTTP 调用 `parse_share(mode="detect")` / `list_accounts(includeProviders=true)` / `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
 
 > `pnpm test:downloads` 会自动先执行 `node scripts/bundle-core.mjs`（也可单独运行 `pnpm build:bundle`）；设置环境变量 `PLUME_SUITE_USE_PORTABLE=1` 才会改用 `release/` 里便携包的旧副本。
 > 新增网盘的接口在测试中通过 `setHttpContext` 注入 fetch 映射到本机 mock，不会真正访问阿里云盘 / 天翼云盘 / Google Drive / OneDrive 的服务器，也不需要任何真实账号、Cookie 或 Token。
