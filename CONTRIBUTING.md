@@ -50,9 +50,9 @@ pnpm install
 pnpm dev            # 同时启动后端核心（127.0.0.1:8787）与 Vite 前端（127.0.0.1:5173）
 pnpm desktop        # 启动 Electron 桌面端（缺构建产物时会先自动 pnpm build）
 pnpm typecheck      # 全仓 TypeScript 类型检查
-pnpm test           # 核心单元测试（Vitest，99 项）
+pnpm test           # 核心单元测试（Vitest，108 项）
 pnpm check          # 一键跑完 typecheck + test（提交 PR 前推荐）
-pnpm test:downloads # 自动先打包内核，再跑 30 项隔离下载全场景回归（不碰你的真实账号库/默认目录）
+pnpm test:downloads # 自动先打包内核，再跑 32 项隔离下载全场景回归（不碰你的真实账号库/默认目录）
 pnpm build          # 构建前端 + 后端单文件内核 + Electron 主进程
 pnpm build:bundle   # 只重新打包后端单文件内核（dist-bundle）
 pnpm dist           # 本地离线打 Windows 便携包
