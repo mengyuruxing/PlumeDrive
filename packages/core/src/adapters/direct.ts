@@ -11,7 +11,16 @@
  *  - 不会跟随到 file:// / data: 等非 HTTP 目标（由 HttpClient 的 URL 解析兜底）。
  */
 import type { DownloadLinkInfo, ProviderMeta, RemoteFile, ShareContext } from "../types.js";
+import { probeWithHttpContext } from "../http.js";
 import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./base.js";
+
+/** 链接打开的是网页而不是文件时的统一报错 */
+function htmlError(): AdapterError {
+  return new AdapterError(
+    "DIRECT_IS_HTML",
+    "该链接返回的是网页而不是文件：它可能是需要登录/提取码的分享页，请改用对应网盘解析；若确实是文件请直接使用文件真实地址。",
+  );
+}
 
 const WEB_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -26,7 +35,7 @@ const MIME_BY_EXT: Record<string, string> = {
   jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", iso: "application/x-iso9660-image",
 };
 
-/** 从 URL / Content-Disposition 推断文件名 */
+/** 从 URL / Content-Disposition 推断文件名（无扩展名的动词路径如 /download 也保留，避免全都叫 download.bin） */
 export function guessFileName(url: string, contentDisposition?: string): string {
   const fromHeader = (() => {
     if (!contentDisposition) return "";
@@ -46,8 +55,7 @@ export function guessFileName(url: string, contentDisposition?: string): string 
   try {
     const u = new URL(url);
     const last = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
-    // 结尾是 /download、/getfile 这类「无扩展名的动词路径」时，取不到有意义的文件名
-    if (last && /\.[A-Za-z0-9]{1,8}$/.test(last)) return sanitizeName(last);
+    if (last) return sanitizeName(last);
   } catch {
     /* 忽略 */
   }
@@ -125,6 +133,32 @@ export class DirectAdapter implements NetdiskAdapter {
   ): Promise<{ url: string; fileName: string; size: number; canRange: boolean; contentType: string; finalUrl: string }> {
     const target = normalizeDirectUrl(url);
     const reqHeaders: Record<string, string> = { "User-Agent": WEB_UA, ...(headers || {}) };
+
+    // 测试注入 fetch 时只取响应头（不下载内容），让解析在离线环境也能完整走通
+    const probed = await probeWithHttpContext(target, reqHeaders);
+    if (probed) {
+      const r = probed.headers["content-range"] || "";
+      const rm = /\/(\d+)\s*$/.exec(r);
+      const size = probed.status === 206 && rm ? Number(rm[1]) || 0 : Number(probed.headers["content-length"] || 0) || 0;
+      if (probed.status === 401 || probed.status === 403) {
+        throw new AdapterError("DIRECT_FORBIDDEN", "直链返回 401/403：链接可能已过期、需要登录或做了防盗链限制。");
+      }
+      if (probed.status === 404) {
+        throw new AdapterError("DIRECT_NOT_FOUND", "直链返回 404：文件不存在或链接已失效。");
+      }
+      if (probed.status >= 400) throw new AdapterError("DIRECT_HTTP_ERROR", `直链请求失败（HTTP ${probed.status}）。`);
+      const contentType = String(probed.headers["content-type"] || "");
+      if (/text\/html/i.test(contentType)) throw htmlError();
+      return {
+        url: target,
+        fileName: guessFileName(probed.url || target, probed.headers["content-disposition"]),
+        size,
+        canRange: probed.status === 206 || /bytes/i.test(String(probed.headers["accept-ranges"] || "")),
+        contentType,
+        finalUrl: probed.url || target,
+      };
+    }
+
     let size = 0;
     let canRange = false;
     let contentType = "";
@@ -178,12 +212,7 @@ export class DirectAdapter implements NetdiskAdapter {
       canRange = /bytes/i.test(String(res.headers["accept-ranges"] || ""));
     }
     fileName = guessFileName(finalUrl, res.headers["content-disposition"]);
-    if (/text\/html/i.test(contentType)) {
-      throw new AdapterError(
-        "DIRECT_IS_HTML",
-        "该链接返回的是网页而不是文件：它可能是需要登录/提取码的分享页，请改用对应网盘解析；若确实是文件请直接使用文件真实地址。",
-      );
-    }
+    if (/text\/html/i.test(contentType)) throw htmlError();
     return { url: target, fileName, size, canRange, contentType, finalUrl };
   }
 

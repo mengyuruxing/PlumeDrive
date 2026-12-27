@@ -72,6 +72,94 @@ export function mergeCookieString(existing: string, setCookieHeaders: string[]):
   return Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
+/**
+ * 请求上下文：替代直接使用全局 fetch / AbortSignal.timeout。
+ *  - 测试可以注入 fetchImpl，把「请求哪个地址」变成可观测、可断言的（离线契约测试）；
+ *  - 未注入时行为与原先完全一致。
+ */
+export interface HttpContext {
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+}
+
+let httpContext: HttpContext | undefined;
+
+/** 设置/清除 HTTP 请求上下文（用于测试注入；传 undefined 恢复默认行为） */
+export function setHttpContext(ctx: HttpContext | undefined): void {
+  httpContext = ctx;
+}
+
+export function getHttpContext(): HttpContext | undefined {
+  return httpContext;
+}
+
+/** 在指定上下文内执行（异步期间生效，结束后自动恢复） */
+export async function runWithHttpContext<T>(ctx: HttpContext, fn: () => Promise<T>): Promise<T> {
+  const prev = httpContext;
+  httpContext = ctx;
+  try {
+    return await fn();
+  } finally {
+    httpContext = prev;
+  }
+}
+
+/** 合并「外部可中止信号」与「超时信号」 */
+function combineSignals(timeoutMs: number, external?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!external) return timeout;
+  const anyFn = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === "function") return anyFn([external, timeout]);
+  return timeout;
+}
+
+/** fetch 信息被测试替换时返回的「只含探测信息」响应（不下载真实内容） */
+export interface HttpProbeResult {
+  status: number;
+  ok: boolean;
+  url: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * 用当前的请求上下文做一次探测（HEAD 优先，失败回退 Range GET）。
+ * 测试里注入了 fetchImpl 时只拿到响应头，不会真的请求网络、也不会传输文件内容，
+ * 这样「解析直链」这类只需元数据的操作就能离线且快速地跑完。
+ * 未注入时直接返回 null，调用方按原逻辑继续。
+ */
+export async function probeWithHttpContext(url: string, headers: Record<string, string>, timeoutMs = 20000): Promise<HttpProbeResult | null> {
+  const ctxNow = httpContext;
+  if (!ctxNow?.fetchImpl) return null;
+  const attempt = async (method: string, extra: Record<string, string>): Promise<HttpProbeResult> => {
+    const resp = await (ctxNow.fetchImpl as typeof fetch)(url, {
+      method,
+      headers: { ...headers, ...extra },
+      redirect: "follow",
+      signal: combineSignals(timeoutMs, ctxNow.signal),
+    } as never);
+    const h: Record<string, string> = {};
+    resp.headers.forEach((v, k) => {
+      h[k.toLowerCase()] = v;
+    });
+    try {
+      // 丢弃响应体，避免测试注入的 fetch 把整个文件读进内存
+      await (resp.body as ReadableStream | null)?.cancel?.();
+    } catch {
+      /* 忽略 */
+    }
+    return { status: resp.status, ok: resp.status >= 200 && resp.status < 300, url: resp.url || url, headers: h };
+  };
+  try {
+    return await attempt("HEAD", {});
+  } catch {
+    try {
+      return await attempt("GET", { Range: "bytes=0-0" });
+    } catch {
+      return null;
+    }
+  }
+}
+
 interface PacerState {
   /** 下一个允许发出的槽位时间戳 */
   nextSlotAt: number;
@@ -195,6 +283,8 @@ export class HttpClient {
 
     const dispatcher = getProxyAgent(proxy || this.defaultProxy);
     let lastError: unknown = null;
+    const ctxNow = httpContext;
+    const doFetch: typeof fetch = ctxNow?.fetchImpl || (undiciFetch as unknown as typeof fetch);
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (state && (baseInterval > 0 || state.intervalMs > 0 || state.cooldownUntil > Date.now())) {
@@ -202,14 +292,14 @@ export class HttpClient {
       }
 
       try {
-        const resp = await undiciFetch(url, {
+        const resp = await doFetch(url, {
           method,
           headers,
           body: body as never,
-          dispatcher,
+          ...(dispatcher ? { dispatcher } : {}),
           redirect: "follow",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+          signal: combineSignals(timeoutMs, ctxNow?.signal),
+        } as never);
 
         const setCookies =
           (resp.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];

@@ -492,7 +492,7 @@ describe("通用直链适配器（mock 契约）", () => {
     expect(normalizeDirectUrl("cdn.example.com/a.bin")).toBe("https://cdn.example.com/a.bin");
     expect(sanitizeName('a/b:c*?"<>|.txt')).toBe("a_b_c______.txt");
     expect(guessFileName("https://example.com/dir/%E6%8A%A5%E5%91%8A.pdf")).toBe("报告.pdf");
-    expect(guessFileName("https://example.com/download?id=1")).toBe("download.bin");
+    expect(guessFileName("https://example.com/download?id=1")).toBe("download");
   });
 
   it("解析出的文件可直接换回下载直链（保持原样，交给下载器）", async () => {

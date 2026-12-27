@@ -11,12 +11,23 @@ const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 
 const root = path.resolve(__dirname, "..");
+/**
+ * 默认使用刚打包出来的 dist-bundle；仅当显式设置 PLUME_SUITE_USE_PORTABLE=1 时才用便携包里的副本。
+ * 原因：release/ 下的 core-dist 是发布产物快照，源码改动后不会自动刷新，直接用它测到的是旧内核。
+ * 也支持 PLUME_CORE_BUNDLE 指定自定义内核路径（上游测试注入用）。
+ */
 const portableBundle = path.join(root, "release/PlumeDrive/resources/core-dist/index.js");
+const builtBundle = path.join(root, "packages/core/dist-bundle/index.js");
 const coreBundle = process.env.PLUME_CORE_BUNDLE
   ? path.resolve(process.env.PLUME_CORE_BUNDLE)
-  : fs.existsSync(portableBundle)
+  : process.env.PLUME_SUITE_USE_PORTABLE === "1" && fs.existsSync(portableBundle)
     ? portableBundle
-    : path.join(root, "packages/core/dist-bundle/index.js");
+    : builtBundle;
+
+if (!fs.existsSync(coreBundle)) {
+  console.error(`找不到后端内核 bundle：${coreBundle}\n请先运行 pnpm build:bundle（或 node scripts/bundle-core.mjs）。`);
+  process.exit(2);
+}
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,7 +52,148 @@ const FILES = {
   "/dav/子目录 A/中文 文件 (1).bin": crypto.randomBytes(2.5 * 1024 * 1024),
   "/dav/子目录 A/深层/三层测试 & 数据.bin": crypto.randomBytes(1.2 * 1024 * 1024),
   "/dav/特殊 符号+文件.txt": Buffer.from("特殊字符路径测试 OK\n", "utf8"),
+  // 阿里云盘 / 直链场景的合成数据（全部是本机 mock 生成，不含任何真实用户数据）
+  "/files/ali-file1.bin": crypto.randomBytes(1024 * 1024 + 123),
+  "/files/ali-file2.bin": crypto.randomBytes(2 * 1024 * 1024 + 7),
+  "/files/ali-sub.bin": crypto.randomBytes(512 * 1024 + 11),
 };
+
+// ---------- 阿里云盘 / 天翼云盘 mock 数据（synthetic） ----------
+const PAGE_HTML = Buffer.from("<html><body><p>这不是文件，而是一个网页</p></body></html>", "utf8");
+const ALI_SHARE = {
+  shareId: "SyntheticShare01",
+  shareToken: "synthetic-share-token-0001",
+  passcode: "a1b2",
+  rootName: "合成分享根",
+  children: [
+    { file_id: "ali-folder", name: "资料文件夹", type: "folder" },
+    { file_id: "ali-file1", name: "报告 A.bin", type: "file", size: FILES["/files/ali-file1.bin"].length, category: "doc" },
+    { file_id: "ali-file2", name: "安装包 B.bin", type: "file", size: FILES["/files/ali-file2.bin"].length, category: "zip" },
+  ],
+  folderChildren: [
+    { file_id: "ali-sub", name: "子目录样本.bin", type: "file", size: FILES["/files/ali-sub.bin"].length, category: "others" },
+  ],
+};
+const ALI_PATHS = {
+  "ali-folder": "资料文件夹",
+  "ali-file1": "报告 A.bin",
+  "ali-file2": "安装包 B.bin",
+  "ali-sub": "子目录样本.bin",
+};
+
+/** 拦截阿里云盘 / 天翼云盘 / 直链 mock 的请求，命中返回 true */
+function handlePanCompatMock(pathname, req, res, helpers) {
+  const { server, state } = helpers;
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const readBody = (cb) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => cb(body));
+  };
+  const sendJson = (status, obj) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(typeof obj === "string" ? obj : JSON.stringify(obj));
+  };
+
+  // ── 阿里云盘 ──
+  if (pathname === "/adrive/v3/share_link/get_share_by_anonymous" || pathname === "/v2/share_link/get_share_by_anonymous") {
+    return readBody(() => sendJson(200, {
+      creator_name: "合成分享者",
+      share_name: ALI_SHARE.rootName,
+      drive_id: "synthetic-drive",
+      file_count: ALI_SHARE.children.length,
+    })), true;
+  }
+  if (pathname === "/v2/share_link/get_share_token") {
+    return readBody((body) => {
+      const j = (() => { try { return JSON.parse(body || "{}"); } catch { return {}; } })();
+      if (j.share_id !== ALI_SHARE.shareId) return sendJson(404, { code: "NotFound.ShareLink", message: "not found" });
+      if ((j["share_pwd"] || "") !== ALI_SHARE.passcode) return sendJson(400, { code: "SharePwdWrong", message: "wrong password" });
+      sendJson(200, { share_token: ALI_SHARE.shareToken, expires_in: 7200 });
+    }), true;
+  }
+  if (pathname === "/adrive/v2/file/list_by_share") {
+    return readBody((body) => {
+      if ((req.headers["x-share-token"] || "") !== ALI_SHARE.shareToken) {
+        return sendJson(401, { code: "ShareLinkTokenInvalid", message: "invalid share token" });
+      }
+      const j = (() => { try { return JSON.parse(body || "{}"); } catch { return {}; } })();
+      const items = j.parent_file_id === "ali-folder" ? ALI_SHARE.folderChildren : ALI_SHARE.children;
+      sendJson(200, { items, next_marker: "", drive_id: "synthetic-drive" });
+    }), true;
+  }
+  if (pathname === "/v2/file/get_share_link_download_url") {
+    return readBody((body) => {
+      if ((req.headers["x-share-token"] || "") !== ALI_SHARE.shareToken) {
+        return sendJson(401, { code: "ShareLinkTokenInvalid", message: "invalid share token" });
+      }
+      const j = (() => { try { return JSON.parse(body || "{}"); } catch { return {}; } })();
+      const rel = { "ali-file1": "/files/ali-file1.bin", "ali-file2": "/files/ali-file2.bin", "ali-sub": "/files/ali-sub.bin" }[j.file_id];
+      if (!rel) return sendJson(404, { code: "NotFound.File", message: "no such file" });
+      sendJson(200, { download_url: `${origin}${rel}`, url: `${origin}${rel}`, expire_sec: 900 });
+    }), true;
+  }
+  if (pathname === "/v2/account/token") {
+    return readBody((body) => {
+      const j = (() => { try { return JSON.parse(body || "{}"); } catch { return {}; } })();
+      // 只认合成 token，其它一律按无效 refresh_token 拒绝
+      if (j.refresh_token !== "synthetic-refresh-token") return sendJson(400, { code: "InvalidParameter.RefreshToken", message: "refresh token invalid" });
+      sendJson(200, { access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token", expires_in: 7200 });
+    }), true;
+  }
+  if (pathname === "/v2/user/get") {
+    if ((req.headers.authorization || "") !== "Bearer synthetic-access-token") return sendJson(401, { code: "AccessTokenInvalid" }), true;
+    return sendJson(200, { nick_name: "合成用户", default_drive_id: "synthetic-drive" }), true;
+  }
+  if (pathname === "/v2/file/copy") {
+    return readBody(() => sendJson(200, { file_id: "copied-synthetic", async_task_id: "task-synthetic" })), true;
+  }
+
+  // ── 天翼云盘 ──
+  if (pathname === "/api/open/share/getShareInfoByCodeV2.action") {
+    if (state.telecomLocked && !(req.headers.cookie || "").includes("COOKIE_LOGIN_USER")) {
+      return sendJson(200, { res_code: 1, res_message: "请先登录" }), true;
+    }
+    return sendJson(200, { res_code: 0, shareId: "synthetic-189-id", fileName: "合成天翼分享", shareUser: "合成用户" }), true;
+  }
+  if (pathname === "/api/open/share/listShareDir.action") {
+    return readBody((body) => {
+      const form = new URLSearchParams(body || "");
+      if (state.telecomLocked && !(req.headers.cookie || "").includes("COOKIE_LOGIN_USER")) {
+        return sendJson(200, { res_code: 1, res_message: "请先登录" });
+      }
+      if ((form.get("accessCode") || "") !== "xy78") return sendJson(200, { res_code: 1, res_message: "访问码错误" });
+      const isSub = form.get("fileId") === "t-sub";
+      sendJson(200, {
+        res_code: 0,
+        fileListAO: isSub
+          ? { count: 1, folderList: [], fileList: [{ id: "t-sub-file", name: "子目录文件.txt", size: FILES["/files/ali-sub.bin"].length, isFolder: 0 }] }
+          : {
+              count: 2,
+              folderList: [{ id: "t-sub", name: "天翼子目录", isFolder: 1 }],
+              fileList: [{ id: "t-file", name: "天翼样本.bin", size: FILES["/files/ali-file1.bin"].length, isFolder: 0 }],
+            },
+      });
+    }), true;
+  }
+
+  // ── 通用直链（含 Range） ──
+  if (pathname === "/direct/sample.bin") {
+    const { serveBuffer, FILES: F } = helpers;
+    return serveBuffer(req, res, F["/files/ali-file2.bin"]), true;
+  }
+  if (pathname === "/direct/page.html") {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": String(Buffer.byteLength(PAGE_HTML)) });
+    return res.end(PAGE_HTML), true;
+  }
+  if (pathname === "/direct/noext/download") {
+    const { serveBuffer, FILES: F } = helpers;
+    return serveBuffer(req, res, F["/files/ali-sub.bin"]), true;
+  }
+
+  return false;
+}
+
 
 const OL_TREE = {
   "/": [
@@ -100,6 +252,9 @@ function startMockServers() {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://127.0.0.1");
     let pathname = decodeURIComponent(u.pathname);
+
+    // 新增网盘（阿里云盘 / 天翼云盘 / 通用直链）的合成 mock
+    if (handlePanCompatMock(pathname, req, res, { server, state, serveBuffer, FILES })) return;
 
     // OpenList mock API
     if (pathname.startsWith("/api/")) {
@@ -195,6 +350,71 @@ function startMockServers() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, state })));
 }
 
+/**
+ * 把「公网网盘 API」请求改写到本机 mock：
+ * 测试期间给后端内核注入 fetch 实现（setHttpContext），
+ * 阿里云盘 API / 天翼云盘 API 的地址统一映射到 mock 服务器对应路径，绝不触网。
+ */
+const MOCK_ROUTES = {
+  aliyun: {
+    hosts: ["api.aliyundrive.com", "api.alipan.com"],
+    paths: [
+      "/adrive/v3/share_link/get_share_by_anonymous",
+      "/adrive/v2/share_link/get_share_by_anonymous",
+      "/v2/share_link/get_share_token",
+      "/adrive/v2/file/list_by_share",
+      "/v2/file/get_share_link_download_url",
+      "/v2/account/token",
+      "/v2/user/get",
+      "/v2/file/copy",
+      "/v2/file/get_download_url",
+      "/adrive/v2/file/list",
+    ],
+  },
+  aligo: {
+    hosts: ["cloud.189.cn"],
+    paths: [
+      "/api/open/share/getShareInfoByCodeV2.action",
+      "/api/open/share/listShareDir.action",
+      "/api/open/file/listFiles.action",
+      "/api/portal/getFileInfo.action",
+      "/api/open/user/getUserInfoForPortal.action",
+    ],
+  },
+};
+
+function makeMockFetch(mockBase) {
+  return async (input, init) => {
+    const raw = typeof input === "string" ? input : input.url;
+    let target = raw;
+    try {
+      const u = new URL(raw);
+      const host = u.hostname.toLowerCase();
+      // 直链适配器：https://127.0.0.1:T/<path> → mock 服务器同路径（只映射到 mock 本身，避免误伤其它地址）
+      if (u.protocol === "https:" && (host === "127.0.0.1" || host === "localhost")) {
+        return fetch(`${mockBase}${u.pathname}${u.search}`, { ...init, redirect: "follow" });
+      }
+      for (const conf of Object.values(MOCK_ROUTES)) {
+        if (!conf.hosts.includes(host)) continue;
+        if (!conf.paths.some((p) => u.pathname === p)) {
+          throw new Error(`测试拦截：未在 mock 中登记的网盘接口 ${raw}`);
+        }
+        target = `${mockBase}${u.pathname}${u.search}`;
+        break;
+      }
+    } catch (e) {
+      if (String(e?.message || e).startsWith("测试拦截")) throw e;
+      // 非法 URL 交给原始 fetch 报错
+    }
+    return fetch(target, { ...init, redirect: "follow" });
+  };
+}
+
+/** 构造一个「https://127.0.0.1:mock端口/...」形式的直链（会被注入的 fetch 映射回本机 mock） */
+function directUrl(origin, p) {
+  return `https://${new URL(origin).host}${p}`;
+}
+
 async function api(base, method, p, body) {
   const r = await fetch(base + p, {
     method,
@@ -251,6 +471,12 @@ async function main() {
   const mockBase = `http://127.0.0.1:${mockServer.address().port}`;
 
   const mod = await import(pathToFileURL(coreBundle).href);
+  // 注入 fetch：公网网盘 API → 本机 mock，保证测试完全离线、可重复
+  if (typeof mod.setHttpContext !== "function") {
+    console.error("当前后端内核不支持 setHttpContext（请先 pnpm build:bundle 重新打包）");
+    process.exit(2);
+  }
+  mod.setHttpContext({ fetchImpl: makeMockFetch(mockBase) });
   const plume = await mod.startPlumeServer({ host: "127.0.0.1", port: 0, dataDir: path.join(tmp, "vault"), isElectron: false });
   const base = plume.url;
 
@@ -476,7 +702,122 @@ async function main() {
       return { files: list.map((t) => path.relative(tDir, t.savePath)) };
     });
 
-    // 10. OpenList 桥接全流程
+    // 10. 新增网盘：阿里云盘 / 天翼云盘 / 通用直链（全部走本机合成 mock，不含真实账号与网络请求）
+    await run("阿里云盘分享：链接+提取码解析 → 查看子目录 → 下载到本地（目录层级保留、SHA-256 一致）", async () => {
+      const text = `合成分享 https://www.alipan.com/s/${ALI_SHARE.shareId} 提取码: ${ALI_SHARE.passcode}`;
+      const parsed = await api(base, "POST", "/api/share/parse", { text });
+      if (!parsed.ok) throw new Error(`解析失败: ${JSON.stringify(parsed.data).slice(0, 300)}`);
+      if (parsed.data.provider !== "aliyun") throw new Error(`provider 应为 aliyun，实际 ${parsed.data.provider}`);
+      if (parsed.data.title !== ALI_SHARE.rootName) throw new Error(`标题不符: ${parsed.data.title}`);
+      const rootNames = parsed.data.files.map((f) => f.name);
+      if (rootNames.join(",") !== "资料文件夹,报告 A.bin,安装包 B.bin") throw new Error(`根目录不符: ${rootNames.join(",")}`);
+
+      const folder = parsed.data.files.find((f) => f.isDir);
+      const sub = await api(base, "POST", "/api/share/children", { parseId: parsed.data.id, folderId: folder.id });
+      if (!sub.ok || sub.data[0]?.name !== "子目录样本.bin") throw new Error(`子目录不符: ${JSON.stringify(sub.data).slice(0, 200)}`);
+
+      const tDir = path.join(tmp, "case-aliyun");
+      const dl = await api(base, "POST", "/api/share/download", {
+        parseId: parsed.data.id,
+        fileIds: [folder.id, parsed.data.files.find((f) => f.name === "报告 A.bin").id],
+        targetDir: tDir,
+      });
+      if (!dl.ok) throw new Error(JSON.stringify(dl.data).slice(0, 300));
+      const ids = dl.data.tasks.map((t) => t.id);
+      if (ids.length !== 2) throw new Error(`应展开为 2 个下载任务，实际 ${ids.length}`);
+      for (const id of ids) await waitTask(base, id, (t) => ["completed", "failed"].includes(t.status), 60000);
+      const list = (await api(base, "GET", "/api/downloads")).data.filter((t) => ids.includes(t.id));
+
+      const expect = {
+        [path.join("资料文件夹", "子目录样本.bin")]: "/files/ali-sub.bin",
+        "报告 A.bin": "/files/ali-file1.bin",
+      };
+      for (const t of list) {
+        if (t.status !== "completed") throw new Error(`${t.fileName} 下载失败: ${t.error}`);
+        const rel = path.relative(tDir, t.savePath);
+        const key = FILES[expect[rel]] ? expect[rel] : FILES[expect[path.basename(rel)]];
+        if (!key) throw new Error(`目录结构未保留: ${rel}`);
+        if (sha256(fs.readFileSync(t.savePath)) !== sha256(FILES[key])) throw new Error(`${rel} 哈希不一致`);
+      }
+      return { files: list.map((t) => path.relative(tDir, t.savePath)) };
+    });
+
+    let aliAccId = "";
+    await run("阿里云盘账号：refresh_token 建号（校验通过）与错误令牌拒绝且不落库", async () => {
+      const ok = await api(base, "POST", "/api/accounts/secret", {
+        provider: "aliyun", label: "合成阿里云盘", secret: { refreshToken: "synthetic-refresh-token" },
+      });
+      if (!ok.ok) throw new Error(`建号失败: ${JSON.stringify(ok.data).slice(0, 300)}`);
+      aliAccId = ok.data.id;
+      const before = (await api(base, "GET", "/api/accounts")).data.length;
+      const bad = await api(base, "POST", "/api/accounts/secret", {
+        provider: "aliyun", label: "错误令牌", secret: { refreshToken: "wrong-refresh-token" },
+      });
+      if (bad.ok) throw new Error("错误 refresh_token 竟然建号成功");
+      const after = (await api(base, "GET", "/api/accounts")).data.length;
+      if (after !== before) throw new Error("失败账号被写入了库");
+      return { aliAccId, badStatus: bad.status };
+    });
+
+    await run("阿里云盘转存：把分享内容保存到自己网盘（mock copy 接口）", async () => {
+      const parsed = await api(base, "POST", "/api/share/parse", { text: `https://www.alipan.com/s/${ALI_SHARE.shareId} 提取码:${ALI_SHARE.passcode}` });
+      const file = parsed.data.files.find((f) => !f.isDir);
+      const saved = await api(base, "POST", "/api/share/save", {
+        parseId: parsed.data.id, fileIds: [file.id], targetAccountId: aliAccId, targetDir: "root",
+      });
+      if (!saved.ok) throw new Error(JSON.stringify(saved.data).slice(0, 300));
+      if (!saved.data.ok || saved.data.savedCount !== 1) throw new Error(`转存结果异常: ${JSON.stringify(saved.data).slice(0, 200)}`);
+      return { savedCount: saved.data.savedCount, message: saved.data.message };
+    });
+
+    await run("天翼云盘分享：code= 当分享码、提取码错误有明确报错、正确提取码可浏览目录", async () => {
+      const badPwd = await api(base, "POST", "/api/share/parse", { text: "https://cloud.189.cn/web/share?code=Synthetic189", pwd: "zz99" });
+      if (badPwd.ok) throw new Error("错误提取码不应解析成功");
+
+      const parsed = await api(base, "POST", "/api/share/parse", { text: "https://cloud.189.cn/web/share?code=Synthetic189 提取码:xy78" });
+      if (!parsed.ok) throw new Error(`解析失败: ${JSON.stringify(parsed.data).slice(0, 300)}`);
+      if (parsed.data.provider !== "aligo") throw new Error(`provider 应为 aligo，实际 ${parsed.data.provider}`);
+      const names = parsed.data.files.map((f) => f.name).join(",");
+      if (names !== "天翼子目录,天翼样本.bin") throw new Error(`目录不符: ${names}`);
+      const sub = await api(base, "POST", "/api/share/children", { parseId: parsed.data.id, folderId: "t-sub" });
+      if (!sub.ok || sub.data[0]?.name !== "子目录文件.txt") throw new Error("天翼子目录内容不符");
+      return { files: names, pwdError: badPwd.data?.error?.code };
+    });
+
+    await run("通用直链：任意文件直链解析出真实文件名/大小（解析器离线、不触网）", async () => {
+      // 故意构造「https://127.0.0.1:mock端口/...」：解析阶段由注入的 fetch 映射回本机 mock，绝不访问公网
+      const parsed = await api(base, "POST", "/api/share/parse", { text: directUrl(mockBase, "/direct/sample.bin") });
+      if (!parsed.ok) throw new Error(`解析失败: ${JSON.stringify(parsed.data).slice(0, 300)}`);
+      if (parsed.data.provider !== "direct") throw new Error(`provider 应为 direct，实际 ${parsed.data.provider}`);
+      const f = parsed.data.files[0];
+      if (f.name !== "sample.bin") throw new Error(`文件名错误: ${f.name}`);
+      if (f.size !== FILES["/files/ali-file2.bin"].length) throw new Error(`大小错误: ${f.size}`);
+      return { fileName: f.name, size: f.size, canRange: f.meta?.canRange };
+    });
+
+    await run("通用直链：直链下载到本地（mock 端 Range 服务）并校验 SHA-256", async () => {
+      const tDir = path.join(tmp, "case-direct-url");
+      // 下载器与解析器都走真实 HTTP（mock 服务器），覆盖「探到大小 → 分片 Range 下载 → 哈希一致」全链路
+      const task = await api(base, "POST", "/api/download/url", { url: `${mockBase}/files/ali-file2.bin`, fileName: "合成直链样本.bin", targetDir: tDir });
+      if (!task.ok) throw new Error(JSON.stringify(task.data).slice(0, 300));
+      const done = await waitTask(base, task.data.id, (t) => ["completed", "failed"].includes(t.status), 60000);
+      if (done.status !== "completed") throw new Error(done.error);
+      if (sha256(fs.readFileSync(done.savePath)) !== sha256(FILES["/files/ali-file2.bin"])) throw new Error("哈希不一致");
+      return { fileName: path.basename(done.savePath), bytes: done.receivedBytes };
+    });
+
+    await run("通用直链边界：网页链接拒绝解析、无扩展名路径保留原名、带账号密码的链接直接拒绝", async () => {
+      const html = await api(base, "POST", "/api/share/parse", { text: directUrl(mockBase, "/direct/page.html") });
+      if (html.ok) throw new Error("HTML 页面不应被当成文件解析");
+      const noext = await api(base, "POST", "/api/share/parse", { text: directUrl(mockBase, "/direct/noext/download") });
+      if (!noext.ok) throw new Error(`无扩展名直链解析失败: ${JSON.stringify(noext.data).slice(0, 200)}`);
+      if (noext.data.files[0].name !== "download") throw new Error(`无扩展名直链文件名: ${noext.data.files[0].name}`);
+      const cred = await api(base, "POST", "/api/share/parse", { text: directUrl(mockBase, "/direct/sample.bin").replace("://", "://user:pass@") });
+      if (cred.ok) throw new Error("带账号密码的链接应被拒绝");
+      return { htmlCode: html.data?.error?.code, noext: noext.data.files[0].name, credCode: cred.data?.error?.code };
+    });
+
+    // 11. OpenList 桥接全流程
     let olAccId = "";
     await run("OpenList 桥接建号与 Token 鉴权校验", async () => {
       const ok = await api(base, "POST", "/api/accounts/secret", {
