@@ -85,7 +85,7 @@ pnpm desktop
 pnpm dist
 # 成果物：
 #   release/PlumeDrive/PlumeDrive.exe                        — 展開してそのまま起動できるフォルダー
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — そのまま他人に配布できる圧縮ファイル
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — そのまま他人に配布できる圧縮ファイル
 
 # 出力先を分離してビルド（release\ 下で起動中の PlumeDrive を終了・上書きしない）：
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

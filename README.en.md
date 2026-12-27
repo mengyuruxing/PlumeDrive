@@ -85,7 +85,7 @@ It automatically detects missing build artifacts (runs `pnpm build` first if nee
 pnpm dist
 # Artifacts:
 #   release/PlumeDrive/PlumeDrive.exe                        — ready-to-run portable folder
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — archive ready to share with others
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — archive ready to share with others
 
 # Build to an isolated output directory (never closes or overwrites PlumeDrive running from release\):
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

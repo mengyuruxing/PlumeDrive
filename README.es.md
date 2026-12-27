@@ -85,7 +85,7 @@ Detecta automáticamente si faltan archivos compilados (y antes ejecuta `pnpm bu
 pnpm dist
 # Resultados:
 #   release/PlumeDrive/PlumeDrive.exe                        — carpeta portable lista para ejecutar
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — zip listo para distribuir a otras personas
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — zip listo para distribuir a otras personas
 
 # Compilar a un directorio de salida aislado (no cierra ni sobrescribe el PlumeDrive en ejecución bajo release\):
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

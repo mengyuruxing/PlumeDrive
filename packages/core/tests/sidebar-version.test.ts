@@ -8,8 +8,8 @@ const readRepo = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), "utf
 
 describe("侧边栏版本胶囊与版本号一致性守卫", () => {
   it("formatVersionPill 规范为单个 v 前缀并随真实版本变化，不写死 v0.1", () => {
-    expect(formatVersionPill("0.3.2")).toBe("v0.3.2");
-    expect(formatVersionPill("v0.3.2")).toBe("v0.3.2");
+    expect(formatVersionPill("0.4.0")).toBe("v0.4.0");
+    expect(formatVersionPill("v0.4.0")).toBe("v0.4.0");
     expect(formatVersionPill(" 0.4.1-beta.1 ")).toBe("v0.4.1-beta.1");
     expect(formatVersionPill("1.0.0")).toBe("v1.0.0");
     expect(formatVersionPill("")).toBe("v0.0.0");

@@ -85,7 +85,7 @@ pnpm desktop
 pnpm dist
 # 產物：
 #   release/PlumeDrive/PlumeDrive.exe                        — 解壓即執行的可攜目錄
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — 可直接分發給他人的壓縮包
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — 可直接分發給他人的壓縮包
 
 # 隔離輸出目錄建置（不會關閉或覆蓋 release\ 下正在執行的 PlumeDrive）：
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

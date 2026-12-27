@@ -85,7 +85,7 @@ Ele detecta sozinho se falta algum artefato de build (se faltar, roda `pnpm buil
 pnpm dist
 # Resultados:
 #   release/PlumeDrive/PlumeDrive.exe                        — pasta portátil pronta para executar
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — zip pronto para distribuir para outras pessoas
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — zip pronto para distribuir para outras pessoas
 
 # Build numa pasta de saída isolada (não fecha nem sobrescreve o PlumeDrive rodando em release\):
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

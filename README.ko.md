@@ -85,7 +85,7 @@ pnpm desktop
 pnpm dist
 # 산출물:
 #   release/PlumeDrive/PlumeDrive.exe                        — 압축만 풀면 바로 실행되는 폴더
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — 바로 다른 사람에게 배포할 수 있는 압축 파일
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — 바로 다른 사람에게 배포할 수 있는 압축 파일
 
 # 격리된 출력 폴더에 빌드(release\ 아래 실행 중인 PlumeDrive를 닫거나 덮어쓰지 않음):
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

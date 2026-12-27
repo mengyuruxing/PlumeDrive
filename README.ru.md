@@ -85,7 +85,7 @@ pnpm desktop
 pnpm dist
 # Результаты:
 #   release/PlumeDrive/PlumeDrive.exe                        — готовая к запуску портативная папка
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — архив, готовый к передаче другим людям
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — архив, готовый к передаче другим людям
 
 # Сборка в отдельный выходной каталог (не закрывает и не перезаписывает запущенную из release\ копию PlumeDrive):
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

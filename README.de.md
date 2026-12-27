@@ -85,7 +85,7 @@ Das Skript erkennt fehlende Build-Artefakte automatisch (führt bei Bedarf zuers
 pnpm dist
 # Ergebnisse:
 #   release/PlumeDrive/PlumeDrive.exe                        — direkt startbares Portabelverzeichnis
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — direkt weiterverteilbare ZIP-Datei
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — direkt weiterverteilbare ZIP-Datei
 
 # In ein isoliertes Ausgabeverzeichnis bauen (beendet oder überschreibt kein unter release\ laufendes PlumeDrive):
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

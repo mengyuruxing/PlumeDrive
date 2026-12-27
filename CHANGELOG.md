@@ -2,7 +2,21 @@
 
 本项目遵循语义化版本（Semantic Versioning）思路记录公开变更。本文件从 **v0.2.0** 开始记录；更早版本未在此文件回溯整理。
 
-## [Unreleased]
+## [0.4.0] - 2026-12-27
+
+### 版本号
+
+- 版本号统一升级到 **0.4.0**：根 / core / desktop / web `package.json`、`DEFAULT_VERSION`、MCP server version、Web 端回退版本（`ToolsPage` / `preview` / `store`）、10 份 README 的 ZIP 产物示例与 ROADMAP 当前状态同步更新；`sidebar-version.test.ts` 与 `i18n.test.ts` 的版本一致性守卫改为动态读取根 `package.json` 版本，防止今后升级漏改任一语言 README。
+
+### 新增：十种界面语言、桌面壳同步与十份多语言 README
+
+- **10 种界面语言**：应用界面支持简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Русский、Português (Brasil)；在「扩展与设置」→「界面语言」卡片一键切换，无需重启。后端 `APP_LANGUAGES`、Web `SUPPORTED_LOCALES`、桌面壳 `DESKTOP_LOCALES` 三处语言列表由单元测试校验严格一致，语言代码别名（如 `zh-Hant-TW`、`pt_BR`、`en-US`）统一归一化。
+- **轻量字典 + Context（零新增依赖）**：未引入第三方 i18n 库，`pnpm-lock.yaml` 无变动；`packages/web/src/i18n/` 提供基准字典 `zh-CN`（718 个键、`as const`）与 9 份完整覆盖字典（`Record<MessageKey, string>` 强制键完整、非空、占位符一致），并新增 `mcpCopy.ts`、`providerCopy.ts`、`updateCopy.ts`、`backendText.ts` 纯数据本地化模块。
+- **三层持久化与离线同步**：界面语言同时写入浏览器 `localStorage`（含 `plumedrive.locale.pending` 待同步标记，离线选择跨刷新保留）、后端加密配置库 `settings.language`（`PUT /api/settings` + SSE 推送其他窗口）与桌面壳 `userData/ui-locale.json`；点击切换时单飞保存、失败/离线保留本地选择并在后端恢复或退避 3 秒后自动重试，旧请求/旧 SSE 值不得覆盖更新的本地选择，且切换语言不会清空设置页未保存的编辑。
+- **桌面壳同步**：主进程托盘菜单、系统对话框、内嵌登录窗口标题/提示与悬浮条随语言实时切换（`window.plumeDesktop.setLanguage` → IPC `app:set-language`），登录窗口网盘名与后端报错标识同步本地化。
+- **界面本地化范围**：主要页面、侧边栏、标题栏、命令面板、弹窗与 Toast 全部接入 `useI18n`/`dt`；12 个 MCP 工具描述与接入规范提供 10 语言版本（`zh-CN` 保留后端原文，工具数量兜底统一为 `MCP_FALLBACK_TOOL_COUNT = 12`，旧工具名兜底已清理）；在线更新卡片的阶段、版本来源、不可自动更新原因、检查/更新失败原因与来源名称均已本地化；网盘显示名、描述、专属登录提示与风控提示按语言本地化（`zh-CN` 保留后端原文与详细 tips）；动态后端中文消息在非中文界面加“服务器消息 / Server message”标识且不重复加标。
+- **文案质量修复**：修正韩文 35 处坏字/错字与 `README.ko.md` 5 处、俄文 4 处误译；es/fr/pt-BR 等“已处理/任务/条目”数量词改为无屈折标签写法，避免 `1 tasks` / `1 procesados` / `1 traités` / `1 processados` 等错误；`ParsePage` 历史回填显式传提取码、复制分享链接改用本地化模板、排序按当前语言。
+- **十份多语言 README**：`README.md` 保持简体中文并新增顶部 10 语言互跳链接，新增 `README.zh-TW.md`、`README.en.md`、`README.ja.md`、`README.ko.md`、`README.es.md`、`README.fr.md`、`README.de.md`、`README.ru.md`、`README.pt-BR.md`；10 份 README 的 MCP 工具清单统一为 12 工具事实（含隐藏兼容别名说明），修正 5 份 README 的 `Lanzou VIP (iLanzou)` 品牌错误，ZIP 产物示例统一更新为 `PlumeDrive-0.4.0-Windows-x64-Portable.zip`；新增 `docs/i18n.md` 记录多语言方案、验证与已知边界。
 
 ### 变更：MCP 工具面收敛（14 → 12）与“下载到本地 / 转存网盘”区分
 
@@ -17,11 +31,15 @@
 - 新增 `packages/core/tests/mcp-tools.test.ts`（7 条，核心单元测试由 120 项增至 **127 项**）：覆盖 12 个规范工具与摘要清单及 Web 预览/兜底一致性、4 个旧工具名不再出现在 `tools/list`、instructions 精简与新旧用法提示、`parse_share(mode="detect")`、`list_accounts(includeProviders=true)`、下载/转存命名与描述区分、4 个兼容别名的实际调用且旧脚本按数组读取仍有效（`detect_links` 返回含 `raw` 的数组、`list_providers` 返回 provider 数组）、参数校验失败/未知工具/运行时错误与调用日志。
 - `scripts/smoke-api.mjs` 改为调用 `parse_share(mode="detect")` 并断言 `tools/list` 恰好 12 个且不含旧名；`scripts/test-downloads-suite.cjs` 的 MCP 辅助工具用例改为验证 `parse_share(mode="detect")`、`list_accounts(includeProviders=true)` 与 `get_account_help`。
 - 同步更新 `README.md` 的 MCP 部分与测试计数、`docs/providers.md`（新增“MCP 工具与网盘能力的对应”一节并更新测试计数）、`CONTRIBUTING.md` 与 `ROADMAP.md` 的工具数/测试计数；新增 `packages/web/src/mcp-fallback.ts` 直接引用 `catalog.ts`，`preview.ts` 的离线工具清单（12 个）与 `DashboardPage` / `McpCenterPage` 的数量兜底（12）和失败兜底文案（改用 `download_share_to_local` 等新工具名）均不再硬编码旧值与旧名；`API_CONTRACT.md` 的 MCP 工具说明同步更新为新工具数、下载/转存命名、隐藏兼容别名及其旧返回形状。
+- 新增 `packages/core/tests/i18n.test.ts`（24 条，核心单元测试由 127 项增至 **151 项**）：覆盖三方语言列表一致与代码归一化、10 语言字典键/占位符/非空完整性、桌面壳字典与切换、pending 持久化与离线恢复决策、非中文界面后端原文标识、provider 名称/专属 tips/zh-CN 原文保留、12 工具 MCP 本地化与 fallback 清理、数量词无屈折检查、更新卡片阶段/来源/不可更新原因/错误本地化、`ParsePage` 硬编码清理、10 份 README 的 12 工具清单/品牌/版本守卫、韩俄坏字守卫与 `ToolsPage` 不被整表重置的静态守卫。
+- 文档测试计数同步更新为 **151 项**：`README.md`、`ROADMAP.md`、`CONTRIBUTING.md`、`docs/providers.md`；`README.md` 与 9 份多语言 README 的 ZIP 示例、`ROADMAP.md` 当前状态升级为 v0.4.0。
 
 ### 验证记录
 
-- 环境：Windows 11 x64（10.0.26100）、Node.js v24.22.3、pnpm 12.8.1；`pnpm check`（全仓 typecheck + 核心单测 **127/127**）、`pnpm test:downloads`（**33/33**）与 `pnpm build`（web 构建 + `dist-bundle` 打包 + desktop `tsc`）均退出码 0 通过。
-- 打包后内核实测：`/api/mcp/status` 的 `toolCount = 12` 且工具名与新清单一致；MCP `initialize` 返回 instructions 长度 785 字符；`tools/list` 返回 12 个规范工具（不含旧名）；`parse_share(mode="detect")` 正确识别文案链接；旧工具名 `list_providers` 直接调用成功并返回 17 个平台的旧 provider 数组（隐藏兼容别名与旧返回形状生效）。
+- 环境：Windows 11 x64（10.0.26100）、Node.js v24.22.3、pnpm 12.8.1；`pnpm install --frozen-lockfile`（锁文件零改动）、`pnpm check`（全仓 typecheck + 核心单测 **151/151**）、`pnpm test:downloads`（**33/33**）与 `pnpm build`（web 构建 + `dist-bundle` 打包 + desktop `tsc`）均退出码 0 通过。
+- MCP 收敛实测：`/api/mcp/status` 的 `toolCount = 12` 且工具名与 `catalog.ts` 清单一致；MCP `initialize` 返回 instructions 长度 785 字符；`tools/list` 返回 12 个规范工具（不含旧名）；`parse_share(mode="detect")` 正确识别文案链接；旧工具名 `list_providers` 直接调用成功并返回 17 个平台的旧 provider 数组（隐藏兼容别名与旧返回形状生效）。
+- 多语言实测：3 包 typecheck 全过，Vitest 7 个测试文件 **151/151** 通过（`i18n.test.ts` 24 项、`mcp-tools.test.ts` 7 项及原有测试）；真实 Electron（临时脚本与独立数据目录，测完已清理）验证在线切 `en`、断网切 `fr`/`de` 后本地选择保留与恢复联网自动重同步、`ui-locale.json` 最终落盘、切语言不清空未保存设置、德语界面 MCP 12 工具描述与网盘品牌名无中文残留。
+- 便携包与包内验证：干净未注入进程执行 `node scripts/build-portable.mjs --out release/v0.4.0`（不覆盖 `release\PlumeDrive` 现有安装）产出 `PlumeDrive-0.4.0-Windows-x64-Portable.zip`（159,768,186 字节，约 152.37 MiB），同目录 `SHA256SUMS.txt` 记录 SHA-256 `b02dd53629af1fdded8471e7123440dc315db50902836ed9453b1bef82fd6d87`，与 `Get-FileHash` / `certutil -hashfile` 核对一致。包内验证（解压到临时目录，测后已清理）：`resources/app/package.json` version 与 `PlumeDrive.exe` PE `FileVersion` / `ProductVersion` 均为 `0.4.0`（原始 `0.4.0.0`）；ZIP / staging / `dist-bundle` 的 `core-dist/index.js` SHA-256 完全一致（`d099bfcd…`）；前端产物含 4 处 `0.4.0`、0 处 `0.3.2`，10 种语言标签与字典齐全；包内 `DEFAULT_VERSION = "0.4.0"`、`APP_LANGUAGES` 为上述 10 种语言；不传 `appVersion` 直启包内 bundle 与从 ZIP 解压并以独立 `--plume-user-data-dir` 启动真实 `PlumeDrive.exe` 两种方式下，`/health`、`/api/overview`、MCP `serverInfo.version` 均为 `0.4.0`，`/api/mcp/status` 与 `tools/list` 均为 12 个规范工具且不含旧别名，`smoke-api.mjs` 通过；真实 exe 隔离启动健康检查通过，更新器 `mode = "portable"`、`currentVersion = "0.4.0"`，CDP 读取真实 DOM 确认侧边栏 `.version-pill` 为 `v0.4.0`、设置页显示 10 个语言选项，切换到 `de` 后 `html lang`、`localStorage`、后端 `settings.language` 与桌面 `ui-locale.json` 一致（截图存于 `release/v0.4.0/logs/sidebar-v040.png`）；用包内 bundle（不重新打包）运行下载套件 **33/33 通过**。
 
 ## [0.3.2] - 2026-12-27
 

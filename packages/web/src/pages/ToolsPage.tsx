@@ -226,7 +226,7 @@ export function ToolsPage() {
             <BrandLogo size={44} glow />
             <div>
               <div className="fw-700 text-base">{t("settings.appName")}</div>
-              <div className="text-xs text-3">{t("settings.versionLine", { version: overview?.version || "0.3.2" })}</div>
+              <div className="text-xs text-3">{t("settings.versionLine", { version: overview?.version || "0.4.0" })}</div>
             </div>
           </div>
           <div className="kv-grid mt-4 text-xs">
@@ -280,7 +280,7 @@ function UpdateCard() {
   const [customMirror, setCustomMirror] = useState("");
   const [savingMirror, setSavingMirror] = useState(false);
 
-  const currentVersion = info?.currentVersion || overview?.version || "0.3.2";
+  const currentVersion = info?.currentVersion || overview?.version || "0.4.0";
   const view = live || info;
   const savedMirror = settings.updateMirror || "auto";
 

@@ -85,7 +85,7 @@ Le script vérifie automatiquement les fichiers compilés manquants (et lance `p
 pnpm dist
 # Résultats :
 #   release/PlumeDrive/PlumeDrive.exe                        — dossier portable prêt à l'emploi
-#   release/PlumeDrive-0.3.2-Windows-x64-Portable.zip        — archive prête à partager
+#   release/PlumeDrive-0.4.0-Windows-x64-Portable.zip        — archive prête à partager
 
 # Construire dans un dossier de sortie isolé (ne ferme ni n'écrase une instance PlumeDrive en cours sous release\) :
 node scripts/build-portable.mjs --out D:\Temp\plume-portable-test

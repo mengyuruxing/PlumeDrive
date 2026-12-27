@@ -352,6 +352,7 @@ describe("持久化与设置接入、README 多语言、静态集成守卫", () 
     expect(base).toContain("开源的多网盘聚合登录");
     expect(base).toContain("界面语言");
 
+    const rootVersion = String(JSON.parse(readRepo("package.json")).version || "").trim();
     for (const file of README_FILES) {
       const p = path.join(repoRoot, file);
       expect(fs.existsSync(p), `${file} missing`).toBe(true);
@@ -360,7 +361,7 @@ describe("持久化与设置接入、README 多语言、静态集成守卫", () 
       for (const target of README_FILES) {
         expect(firstLine, `${file} missing top link to ${target}`).toContain(`(./${target})`);
       }
-      expect(content).toContain(`PlumeDrive-0.3.2-Windows-x64-Portable.zip`);
+      expect(content).toContain(`PlumeDrive-${rootVersion}-Windows-x64-Portable.zip`);
       if (file !== "README.md") {
         expect(content).not.toBe(base);
         expect(content).toContain("pnpm check");
