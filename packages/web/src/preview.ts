@@ -7,13 +7,15 @@ import type {
   AppSettings,
   DownloadTaskInfo,
   McpLogEntry,
-  McpToolInfo,
   ProviderCapabilities,
   ProviderId,
   ProviderMeta,
   SystemOverview,
 } from "../../core/src/types";
 import type { McpStatusInfo } from "./api";
+import { PREVIEW_TOOLS } from "./mcp-fallback";
+
+export { PREVIEW_TOOLS };
 
 const caps = (patch: Partial<ProviderCapabilities>): ProviderCapabilities => ({
   parseShare: false,
@@ -433,23 +435,6 @@ export function previewOverview(settings: AppSettings): SystemOverview {
     uptimeSec: 0,
   };
 }
-
-export const PREVIEW_TOOLS: McpToolInfo[] = [
-  { name: "list_providers", description: "列出支持的网盘平台、能力与已登录账号数" },
-  { name: "list_accounts", description: "列出已登录的网盘账号（可按 provider 过滤）" },
-  { name: "detect_links", description: "识别整段文本里的网盘分享链接与提取码" },
-  { name: "parse_share", description: "解析分享链接/文案，返回文件列表与 parseId" },
-  { name: "list_share_folder", description: "列出分享中某个子文件夹的内容" },
-  { name: "download_share", description: "把分享中的文件下载到本机硬盘并返回本地路径" },
-  { name: "download_direct", description: "下载任意 HTTP 直链到本机" },
-  { name: "save_share", description: "把分享内容转存到自己的网盘目录" },
-  { name: "list_drive_files", description: "浏览自己网盘的目录文件" },
-  { name: "download_drive_files", description: "把自己网盘中的文件下载到本机" },
-  { name: "search_drive_files", description: "在自己网盘中按关键词搜索文件" },
-  { name: "get_download_tasks", description: "查询下载任务进度、速度与保存路径" },
-  { name: "control_download_task", description: "暂停、继续、取消或重试下载任务" },
-  { name: "get_account_help", description: "获取各网盘登录方式与分步指引" },
-];
 
 export function previewMcpStatus(settings: AppSettings): McpStatusInfo {
   const logs: McpLogEntry[] = [];

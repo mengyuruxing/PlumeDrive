@@ -3,6 +3,7 @@ import {
   Bot, Copy, FileCode2, KeyRound, RefreshCw, ShieldCheck, Terminal, Wand2,
 } from "lucide-react";
 import { api, errorMessage } from "../api";
+import { MCP_FALLBACK_INSTRUCTIONS, MCP_FALLBACK_TOOL_COUNT } from "../mcp-fallback";
 import { useApp } from "../store";
 import { cn, copyText, formatTime } from "../utils";
 import { useI18n } from "../i18n/context";
@@ -99,7 +100,7 @@ export function McpCenterPage() {
       "```",
       "",
       t("mcp.aiPromptStep2"),
-      instructions || t("mcp.aiPromptFallbackInstructions"),
+      instructions || MCP_FALLBACK_INSTRUCTIONS,
     ].join("\n");
   };
 
@@ -250,7 +251,7 @@ export function McpCenterPage() {
         <GlassCard className="mcp-panel-card">
           <div className="mcp-card-head">
             <span className="mcp-card-title">{t("mcp.toolsExposed")}</span>
-            <span className="mcp-muted-text" style={{ marginBottom: 0 }}>{t("mcp.toolsCountLabel", { count: mcpStatus.tools?.length || 14 })}</span>
+            <span className="mcp-muted-text" style={{ marginBottom: 0 }}>{t("mcp.toolsCountLabel", { count: mcpStatus.tools?.length || MCP_FALLBACK_TOOL_COUNT })}</span>
           </div>
           <div className="mcp-tools-grid">
             {(mcpStatus.tools || []).map((tool) => (

@@ -9,6 +9,7 @@ import {
   Plus, ShieldCheck, Sparkles,
 } from "lucide-react";
 import { useApp } from "../store";
+import { MCP_FALLBACK_TOOL_COUNT } from "../mcp-fallback";
 import { cn, formatBytes, formatSpeed, formatTime } from "../utils";
 import { useI18n } from "../i18n/context";
 import { ProviderIcon } from "../components/ProviderIcon";
@@ -53,7 +54,7 @@ export function DashboardPage() {
   const totalDownloaded = tasks.reduce((s, t) => s + (t.receivedBytes || 0), 0);
   const activeAccounts = accounts.filter((a) => a.status === "active").length;
   const recentTasks = tasks.slice(0, 5);
-  const mcpToolCount = mcpStatus.toolCount || mcpStatus.tools?.length || 14;
+  const mcpToolCount = mcpStatus.toolCount || mcpStatus.tools?.length || MCP_FALLBACK_TOOL_COUNT;
 
   return (
     <div className="page-wrap dashboard-clean">
