@@ -339,7 +339,7 @@ function inputSchemaFor(shape: z.ZodRawShape) {
 }
 
 export function createMcpServer(getFacade: () => CoreFacade, onLog?: (entry: McpLogEntry) => void): Server {
-  const server = new Server({ name: "plumedrive", version: "0.3.2" }, { capabilities: { tools: {} }, instructions: PLUME_MCP_INSTRUCTIONS });
+  const server = new Server({ name: "plumedrive", version: "0.4.0" }, { capabilities: { tools: {} }, instructions: PLUME_MCP_INSTRUCTIONS });
   const tools = buildTools(getFacade);
   const toolByName = new Map(tools.map((t) => [t.name, t]));
 

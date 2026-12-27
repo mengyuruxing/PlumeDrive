@@ -19,6 +19,9 @@ import {
 } from "lucide-react";
 import { useApp, type PageId } from "../store";
 import { cn } from "../utils";
+import { useI18n } from "../i18n/context";
+import type { MessageKey } from "../i18n/core";
+import { localizeProviderMeta } from "../i18n/providerCopy";
 import { ProviderIcon } from "./ProviderIcon";
 
 interface CmdItem {
@@ -31,19 +34,21 @@ interface CmdItem {
   run: () => void;
 }
 
-const PAGE_ITEMS: Array<{ id: PageId; label: string; icon: React.ReactNode; kw: string }> = [
-  { id: "dashboard", label: "概览 Dashboard", icon: <Home size={16} />, kw: "dashboard 首页 概览 home" },
-  { id: "parse", label: "极速解析", icon: <Sparkles size={16} />, kw: "parse 解析 链接 分享 提取码" },
-  { id: "files", label: "网盘文件", icon: <FolderOpen size={16} />, kw: "files 文件 目录 浏览" },
-  { id: "accounts", label: "账号中心", icon: <Users size={16} />, kw: "accounts 账号 登录 cookie" },
-  { id: "transfers", label: "批量转存与任务", icon: <Layers size={16} />, kw: "transfers 转存 批量 监控" },
-  { id: "downloads", label: "下载管理", icon: <Download size={16} />, kw: "downloads 下载 进度 速度" },
-  { id: "mcp", label: "AI · MCP 接入", icon: <Bot size={16} />, kw: "mcp ai opencode claude cursor 工具" },
-  { id: "tools", label: "扩展与设置", icon: <Settings2 size={16} />, kw: "settings tools 设置 webdav 外观 主题" },
+const PAGE_ITEMS: Array<{ id: PageId; labelKey: MessageKey; icon: React.ReactNode; kw: string }> = [
+  { id: "dashboard", labelKey: "nav.dashboard", icon: <Home size={16} />, kw: "dashboard home overview 首页 概览" },
+  { id: "parse", labelKey: "nav.parse", icon: <Sparkles size={16} />, kw: "parse link share 解析 链接 分享" },
+  { id: "files", labelKey: "nav.files", icon: <FolderOpen size={16} />, kw: "files folder browse 文件 目录" },
+  { id: "accounts", labelKey: "nav.accounts", icon: <Users size={16} />, kw: "accounts login cookie 账号 登录" },
+  { id: "transfers", labelKey: "nav.transfers", icon: <Layers size={16} />, kw: "transfers batch monitor 转存 批量" },
+  { id: "downloads", labelKey: "nav.downloads", icon: <Download size={16} />, kw: "downloads speed progress 下载 进度" },
+  { id: "mcp", labelKey: "nav.mcp", icon: <Bot size={16} />, kw: "mcp ai opencode claude cursor 工具" },
+  { id: "tools", labelKey: "nav.tools", icon: <Settings2 size={16} />, kw: "settings tools webdav theme language 设置" },
 ];
 
 export function CommandPalette() {
-  const { commandOpen, setCommandOpen, navigate, openAccountModal, providers, accounts, parseText, toast } = useApp();
+  const { commandOpen, setCommandOpen, navigate, openAccountModal, providers: rawProviders, accounts, parseText, toast } = useApp();
+  const { t, locale } = useI18n();
+  const providers = useMemo(() => rawProviders.map((p) => localizeProviderMeta(p, locale)), [rawProviders, locale]);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -68,9 +73,9 @@ export function CommandPalette() {
     if (trimmed) {
       out.push({
         id: "parse-text",
-        group: "动作",
-        label: looksLikeLink ? "立即解析这段链接" : `在极速解析中搜索「${trimmed}」`,
-        sub: "极速解析",
+        group: t("cmd.groupActions"),
+        label: looksLikeLink ? t("cmd.parseNow") : t("cmd.searchInParse", { text: trimmed }),
+        sub: t("nav.parse"),
         icon: <Zap size={16} />,
         keywords: "",
         run: () => navigate("parse", { text: trimmed, autoParse: looksLikeLink }),
@@ -79,20 +84,21 @@ export function CommandPalette() {
 
     out.push({
       id: "add-account",
-      group: "动作",
-      label: "添加网盘账号…",
-      sub: "账号中心",
+      group: t("cmd.groupActions"),
+      label: t("cmd.addAccountEllipsis"),
+      sub: t("nav.accounts"),
       icon: <Plus size={16} />,
-      keywords: "add account 添加 登录 连接 账号",
+      keywords: "add account connect 添加 账号",
       run: () => openAccountModal(),
     });
 
     for (const p of PAGE_ITEMS) {
-      if (!ql || p.label.toLowerCase().includes(ql) || p.kw.toLowerCase().includes(ql)) {
+      const label = t(p.labelKey);
+      if (!ql || label.toLowerCase().includes(ql) || p.kw.toLowerCase().includes(ql)) {
         out.push({
           id: `page-${p.id}`,
-          group: "页面",
-          label: p.label,
+          group: t("cmd.groupPages"),
+          label,
           icon: p.icon,
           keywords: p.kw,
           run: () => navigate(p.id),
@@ -105,9 +111,9 @@ export function CommandPalette() {
       const accs = accounts.filter((a) => a.provider === meta.id);
       out.push({
         id: `prov-${meta.id}`,
-        group: "网盘",
-        label: accs.length ? `浏览 ${meta.name}（${accs[0].label}）` : `登录 ${meta.name}`,
-        sub: accs.length ? "网盘文件" : "添加账号",
+        group: t("cmd.groupProviders"),
+        label: accs.length ? t("cmd.browseProvider", { name: meta.name, label: accs[0].label }) : t("cmd.loginProvider", { name: meta.name }),
+        sub: accs.length ? t("nav.files") : t("common.addAccount"),
         icon: <ProviderIcon id={meta.id} size={19} />,
         keywords: "",
         run: () => {
@@ -122,7 +128,7 @@ export function CommandPalette() {
         if (!`${acc.label} ${acc.nickname || ""}`.toLowerCase().includes(ql)) continue;
         out.push({
           id: `acc-${acc.id}`,
-          group: "已登录账号",
+          group: t("cmd.groupAccounts"),
           label: acc.label,
           sub: acc.nickname || acc.maskedCredential,
           icon: <ProviderIcon id={acc.provider} size={19} />,
@@ -132,7 +138,7 @@ export function CommandPalette() {
       }
     }
     return out.slice(0, 24);
-  }, [trimmed, looksLikeLink, providers, accounts, navigate, openAccountModal]);
+  }, [trimmed, looksLikeLink, providers, accounts, navigate, openAccountModal, t]);
 
   useEffect(() => {
     setActive(0);
@@ -196,7 +202,7 @@ export function CommandPalette() {
             className="cmd-panel"
             role="dialog"
             aria-modal="true"
-            aria-label="命令面板"
+            aria-label={t("cmd.ariaLabel")}
             initial={{ opacity: 0, y: -14, scale: 0.96, filter: "blur(8px)" }}
             animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
             exit={{ opacity: 0, y: -10, scale: 0.97, filter: "blur(6px)" }}
@@ -207,7 +213,7 @@ export function CommandPalette() {
               <input
                 ref={inputRef}
                 className="cmd-input"
-                placeholder="输入链接直接解析，或搜索页面、网盘、账号…"
+                placeholder={t("cmd.placeholder")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={onKeyDown}
@@ -218,7 +224,7 @@ export function CommandPalette() {
             <div className="cmd-list" ref={listRef}>
               {items.length === 0 && (
                 <div style={{ padding: "26px 12px", textAlign: "center", color: "var(--text-3)", fontSize: 13 }}>
-                  没有找到匹配的命令
+                  {t("cmd.empty")}
                 </div>
               )}
               {grouped.map((g) => (
@@ -255,10 +261,10 @@ export function CommandPalette() {
                 color: "var(--text-3)",
               }}
             >
-              <span>↑↓ 选择</span>
-              <span>↵ 执行</span>
-              <span>esc 关闭</span>
-              <span style={{ marginLeft: "auto" }}>粘贴分享链接可直接回车解析</span>
+              <span>{t("cmd.selectHint")}</span>
+              <span>{t("cmd.runHint")}</span>
+              <span>{t("cmd.closeHint")}</span>
+              <span style={{ marginLeft: "auto" }}>{t("cmd.pasteHint")}</span>
             </div>
           </motion.div>
         </motion.div>

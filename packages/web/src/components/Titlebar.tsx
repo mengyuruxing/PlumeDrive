@@ -9,21 +9,24 @@ import { Download, Moon, Search, Settings2, Sun } from "lucide-react";
 import type { PageId } from "../store";
 import { useApp } from "../store";
 import { formatSpeed, getDesktop } from "../utils";
+import { useI18n } from "../i18n/context";
+import type { MessageKey } from "../i18n/core";
 import { BrandLogo } from "./BrandLogo";
 
-const PAGE_TITLES: Record<PageId, string> = {
-  dashboard: "概览",
-  parse: "极速解析",
-  files: "网盘文件",
-  accounts: "账号中心",
-  transfers: "批量转存与任务",
-  downloads: "下载管理",
-  mcp: "AI · MCP 接入",
-  tools: "扩展与设置",
+const PAGE_TITLE_KEYS: Record<PageId, MessageKey> = {
+  dashboard: "nav.dashboard",
+  parse: "nav.parse",
+  files: "nav.files",
+  accounts: "nav.accounts",
+  transfers: "nav.transfers",
+  downloads: "nav.downloads",
+  mcp: "nav.mcp",
+  tools: "nav.tools",
 };
 
 export function Titlebar() {
   const { tasks, settings, quickToggleTheme, navigate, setCommandOpen, page, isElectron } = useApp();
+  const { t } = useI18n();
   const desktop = getDesktop();
   const isWinNativeCaptions = Boolean(isElectron && desktop && desktop.platform === "win32");
 
@@ -59,18 +62,18 @@ export function Titlebar() {
   return (
     <header className="titlebar">
       {/* 左：应用自身品牌标识与当前位置（不再是红黄绿窗口灯） */}
-      <div className="titlebar-app no-drag" title={`PlumeDrive 云羽 · ${PAGE_TITLES[page] || ""}`}>
+      <div className="titlebar-app no-drag" title={`PlumeDrive · ${t(PAGE_TITLE_KEYS[page] || "nav.dashboard")}`}>
         <BrandLogo size={20} />
-        <span className="titlebar-app-name">PlumeDrive 云羽</span>
+        <span className="titlebar-app-name">PlumeDrive</span>
         <span className="titlebar-sep" />
-        <span className="titlebar-crumb">{PAGE_TITLES[page] || "概览"}</span>
+        <span className="titlebar-crumb">{t(PAGE_TITLE_KEYS[page] || "nav.dashboard")}</span>
       </div>
 
       {/* 全局搜索 / 命令面板 */}
-      <button type="button" className="titlebar-search no-drag" onClick={() => setCommandOpen(true)} aria-label="打开命令面板">
+      <button type="button" className="titlebar-search no-drag" onClick={() => setCommandOpen(true)} aria-label={t("titlebar.openCommandPalette")}>
         <Search size={14} style={{ flex: "none", opacity: 0.75 }} />
         <span style={{ flex: 1, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          快速解析、跳转或搜索网盘…
+          {t("titlebar.searchPlaceholder")}
         </span>
         <span className="kbd">Ctrl K</span>
       </button>
@@ -83,7 +86,7 @@ export function Titlebar() {
             key="speed"
             type="button"
             className="speed-badge no-drag"
-            title="点击前往下载管理"
+            title={t("titlebar.gotoDownloads")}
             onClick={() => navigate("downloads")}
             initial={{ opacity: 0, scale: 0.9, x: 12 }}
             animate={{ opacity: 1, scale: 1, x: 0 }}
@@ -93,7 +96,7 @@ export function Titlebar() {
           >
             <span className="pulse-dot" style={{ color: "#34d399" }} />
             <Download size={12} />
-            <span className="num">{totalSpeed > 0 ? formatSpeed(totalSpeed) : `${activeCount} 个任务`}</span>
+            <span className="num">{totalSpeed > 0 ? formatSpeed(totalSpeed) : t("titlebar.taskCount", { count: activeCount })}</span>
           </motion.button>
         )}
       </AnimatePresence>
@@ -103,8 +106,8 @@ export function Titlebar() {
           type="button"
           className="icon-btn"
           onClick={() => void quickToggleTheme()}
-          aria-label="切换浅色 / 深色主题"
-          title={resolvedTheme === "dark" ? "切换到浅色毛玻璃" : "切换到深色毛玻璃"}
+          aria-label={t("titlebar.toggleTheme")}
+          title={resolvedTheme === "dark" ? t("titlebar.toLight") : t("titlebar.toDark")}
           whileTap={{ scale: 0.9 }}
           transition={{ type: "spring", stiffness: 500, damping: 26 }}
         >
@@ -125,8 +128,8 @@ export function Titlebar() {
           type="button"
           className="icon-btn"
           onClick={() => navigate("tools")}
-          aria-label="扩展与设置"
-          title="扩展与设置"
+          aria-label={t("nav.tools")}
+          title={t("nav.tools")}
           whileTap={{ scale: 0.9 }}
         >
           <Settings2 size={16} />

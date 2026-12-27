@@ -46,6 +46,9 @@ import {
   type ParseHistoryItem,
 } from "./preview";
 import { clamp } from "./utils";
+import { getActiveLocale, readPendingLocale, tGlobal } from "./i18n/core";
+import { localizedBackendText } from "./i18n/backendText";
+import { localizeProviderMeta, localizedProviderName, localizedProviderShortName } from "./i18n/providerCopy";
 
 export type PageId = "dashboard" | "parse" | "files" | "accounts" | "transfers" | "downloads" | "mcp" | "tools";
 
@@ -234,6 +237,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   onlineRef.current = backendOnline;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const languageRevRef = useRef(0);
   const pollTickRef = useRef(0);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const bootRef = useRef(false);
@@ -335,10 +339,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshSettings = useCallback(async () => {
+    const revAtStart = languageRevRef.current;
     try {
       const s = await api.settings();
       if (s && typeof s === "object") {
-        setSettings((prev) => ({ ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } }));
+        setSettings((prev) => {
+          const merged = { ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } };
+          // 本地语言变更后，旧请求的响应不能把语言覆盖回旧值
+          if (languageRevRef.current !== revAtStart && prev.language !== undefined) merged.language = prev.language;
+          const pendingLocale = readPendingLocale();
+          if (pendingLocale) merged.language = pendingLocale;
+          return merged;
+        });
         return s;
       }
       return null;
@@ -398,6 +410,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshAll = useCallback(async () => {
+    const revAtStart = languageRevRef.current;
     const [ov, prov, acc, tk, tr, st, mc, wd, mon] = await Promise.allSettled([
       api.overview(),
       api.providers(),
@@ -432,7 +445,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     if (st.status === "fulfilled" && st.value) {
       const s = st.value;
-      setSettings((prev) => ({ ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } }));
+      setSettings((prev) => {
+        const merged = { ...prev, ...s, webdav: { ...prev.webdav, ...s.webdav }, mcp: { ...prev.mcp, ...s.mcp } };
+        if (languageRevRef.current !== revAtStart && prev.language !== undefined) merged.language = prev.language;
+        const pendingLocale = readPendingLocale();
+        if (pendingLocale) merged.language = pendingLocale;
+        return merged;
+      });
       anyOk = true;
       const extraMotion = (s as unknown as { motionEnabled?: unknown }).motionEnabled;
       if (typeof extraMotion === "boolean") {
@@ -513,7 +532,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           break;
         case "toast":
-          if (ev.message) toast(ev.level === "warning" ? "warning" : ev.level || "info", ev.message);
+          if (ev.message) toast(ev.level === "warning" ? "warning" : ev.level || "info", localizedBackendText(ev.message));
           break;
         default:
           break;
@@ -582,7 +601,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (!onlineRef.current) {
             // 后端刚刚恢复：全量刷新
             const ok = await refreshAll();
-            if (ok) toast("success", "后端核心服务已恢复连接");
+            if (ok) toast("success", tGlobal("app.reconnected"));
           }
           pollTickRef.current += 1;
           if (pollTickRef.current % 5 === 0) {
@@ -636,7 +655,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ── 设置保存 ────────────────────────────────────────────────
   const saveSettings = useCallback(
     async (patch: Partial<AppSettings>, opts?: { toast?: string | boolean }): Promise<AppSettings | null> => {
+      const revAtStart = languageRevRef.current;
+      const touchesLanguage = patch.language !== undefined;
       // 乐观更新（外观/滑杆即时反馈）
+      if (touchesLanguage) languageRevRef.current += 1;
       setSettings((prev) => ({
         ...prev,
         ...patch,
@@ -646,19 +668,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const next = await api.updateSettings(patch);
         if (next) {
-          setSettings((prev) => ({ ...prev, ...next, webdav: { ...prev.webdav, ...next.webdav }, mcp: { ...prev.mcp, ...next.mcp } }));
+          setSettings((prev) => {
+            const merged = { ...prev, ...next, webdav: { ...prev.webdav, ...next.webdav }, mcp: { ...prev.mcp, ...next.mcp } };
+            // 请求期间若发生了更新的本地语言切换（含其他并发设置写入），保留本地语言，避免旧响应回滚
+            if ((touchesLanguage ? languageRevRef.current !== revAtStart + 1 : languageRevRef.current !== revAtStart) && prev.language !== undefined) {
+              merged.language = prev.language;
+            }
+            const pendingLocale = readPendingLocale();
+            if (pendingLocale) merged.language = pendingLocale;
+            return merged;
+          });
           if (typeof opts?.toast === "string") toast("success", opts.toast);
-          else if (opts?.toast === true) toast("success", "设置已保存并即时生效");
+          else if (opts?.toast === true) toast("success", tGlobal("app.settingsSaved"));
         }
         return next;
       } catch (e) {
         if (isNetworkError(e)) {
           setBackendOnline(false);
           // 预览态：允许外观本地生效
-          if (opts?.toast) toast("info", "后端未连接，设置仅在本地预览生效");
+          if (opts?.toast) toast("info", tGlobal("app.offlineLocalPreview"));
           return null;
         }
-        toast("error", errorMessage(e, "保存设置失败"));
+        toast("error", errorMessage(e, tGlobal("app.saveSettingsFailed")));
         refreshSettings();
         return null;
       }
@@ -669,10 +700,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const quickToggleTheme = useCallback(async () => {
     const current = resolveTheme(settingsRef.current.theme);
     const next = current === "dark" ? "light" : "dark";
+    const revAtStart = languageRevRef.current;
     setSettings((prev) => ({ ...prev, theme: next }));
     try {
       const saved = await api.updateSettings({ theme: next });
-      if (saved) setSettings((prev) => ({ ...prev, ...saved, webdav: { ...prev.webdav, ...saved.webdav }, mcp: { ...prev.mcp, ...saved.mcp } }));
+      if (saved) {
+        setSettings((prev) => {
+          const merged = { ...prev, ...saved, webdav: { ...prev.webdav, ...saved.webdav }, mcp: { ...prev.mcp, ...saved.mcp } };
+          if (languageRevRef.current !== revAtStart && prev.language !== undefined) merged.language = prev.language;
+          const pendingLocale = readPendingLocale();
+          if (pendingLocale) merged.language = pendingLocale;
+          return merged;
+        });
+      }
     } catch {
       /* 预览态：主题仅本地生效 */
     }
@@ -689,7 +729,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const existing = prev.find((h) => h.url === res.url);
       const item: ParseHistoryItem = {
         id: res.id,
-        title: res.title || "未命名分享",
+        title: res.title || tGlobal("app.untitledShare"),
         url: res.url,
         pwd: res.pwd,
         provider: res.provider,
@@ -738,11 +778,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ── 派生工具 ────────────────────────────────────────────────
   const providerMeta = useCallback(
     (id: string | undefined | null): ProviderMeta => {
+      const activeLocale = getActiveLocale();
       if (!id) {
+        const directName = localizedProviderName("direct", tGlobal("accounts.capDirectDownload"), activeLocale);
+        const directShort = localizedProviderShortName("direct", "", activeLocale);
         return {
           id: "direct" as unknown as ProviderId,
-          name: "直链下载",
-          shortName: "直链",
+          name: directName,
+          shortName: directShort,
           color: "#94a3b8",
           gradient: ["#94a3b8", "#475569"],
           domain: "",
@@ -765,11 +808,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
       const found = providers.find((p) => p.id === id);
-      if (found) return found;
+      if (found) return localizeProviderMeta(found, activeLocale);
       return {
         id: id as ProviderId,
-        name: id,
-        shortName: id,
+        name: localizedProviderName(id, id, activeLocale),
+        shortName: localizedProviderShortName(id, id, activeLocale),
         color: "#94a3b8",
         gradient: ["#94a3b8", "#475569"],
         domain: "",
@@ -832,7 +875,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       backendOnline,
       bootstrapped,
-      version: effectiveOverview?.version || "0.3.2",
+      version: effectiveOverview?.version || "0.4.0",
       overview: effectiveOverview,
       providers,
       accounts,

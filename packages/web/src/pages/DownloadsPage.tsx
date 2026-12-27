@@ -7,26 +7,30 @@ import type { DownloadTaskInfo, TaskStatus } from "../../../core/src/types";
 import { api, errorMessage } from "../api";
 import { useApp } from "../store";
 import { cn, copyText, formatBytes, formatSpeed, formatTime, getDesktop } from "../utils";
+import { useI18n } from "../i18n/context";
+import { localizedBackendText } from "../i18n/backendText";
+import type { MessageKey } from "../i18n/core";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { Sparkline } from "../components/FileVisuals";
 import { EmptyState, GlassCard, ProgressBar, Segmented, SPRING_SOFT } from "../components/ui";
 
 type FilterTab = "all" | "active" | "completed" | "failed";
 
-function statusLabel(s: TaskStatus): { text: string; cls: string } {
+function statusLabel(s: TaskStatus, t: (key: MessageKey) => string): { text: string; cls: string } {
   switch (s) {
-    case "downloading": return { text: "下载中", cls: "blue" };
-    case "queued": return { text: "排队中", cls: "amber" };
-    case "completed": return { text: "已完成", cls: "green" };
-    case "paused": return { text: "已暂停", cls: "amber" };
-    case "failed": return { text: "失败", cls: "red" };
-    case "cancelled": return { text: "已取消", cls: "gray" };
+    case "downloading": return { text: t("status.downloading"), cls: "blue" };
+    case "queued": return { text: t("status.queued"), cls: "amber" };
+    case "completed": return { text: t("status.completed"), cls: "green" };
+    case "paused": return { text: t("status.paused"), cls: "amber" };
+    case "failed": return { text: t("status.failed"), cls: "red" };
+    case "cancelled": return { text: t("status.cancelled"), cls: "gray" };
     default: return { text: s, cls: "gray" };
   }
 }
 
 export function DownloadsPage() {
   const { tasks, refreshTasks, settings, saveSettings, toast, providerMeta } = useApp();
+  const { t } = useI18n();
   const [tab, setTab] = useState<FilterTab>("all");
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string>("");
@@ -59,29 +63,29 @@ export function DownloadsPage() {
   const completedCount = tasks.filter((t) => t.status === "completed").length;
   const totalSpeed = tasks.filter((t) => t.status === "downloading").reduce((s, t) => s + (t.speedBps || 0), 0);
 
-  const ctrl = async (t: DownloadTaskInfo, action: "pause" | "resume" | "retry" | "cancel" | "remove") => {
-    setBusyId(t.id + action);
+  const ctrl = async (task: DownloadTaskInfo, action: "pause" | "resume" | "retry" | "cancel" | "remove") => {
+    setBusyId(task.id + action);
     try {
-      await api.controlDownload(t.id, action);
+      await api.controlDownload(task.id, action);
       await refreshTasks();
     } catch (e) {
-      toast("error", errorMessage(e), "操作失败");
+      toast("error", errorMessage(e), t("common.opFailed"));
     } finally {
       setBusyId("");
     }
   };
 
-  const openLocal = async (t: DownloadTaskInfo, inFolder: boolean) => {
+  const openLocal = async (task: DownloadTaskInfo, inFolder: boolean) => {
     const d = getDesktop();
     try {
       if (d) {
-        if (inFolder) await d.showItemInFolder(t.savePath);
-        else await d.openPath(t.savePath);
+        if (inFolder) await d.showItemInFolder(task.savePath);
+        else await d.openPath(task.savePath);
         return;
       }
     } catch {}
-    await copyText(t.savePath);
-    toast("info", "已复制文件路径：" + t.savePath, "浏览器环境无法直接打开文件");
+    await copyText(task.savePath);
+    toast("info", t("dl.copiedFilePath", { path: task.savePath }), t("dl.browserCannotOpenFile"));
   };
 
   return (
@@ -89,39 +93,39 @@ export function DownloadsPage() {
       <div className="page-head flex items-center justify-between wrap gap-3">
         <div>
           <div className="eyebrow">DOWNLOAD MANAGER</div>
-          <h1 className="page-title">下载管理</h1>
-          <p className="page-sub">多线程 Range 分片并发下载 · 自动断点续传 · 直接落盘到本地电脑</p>
+          <h1 className="page-title">{t("nav.downloads")}</h1>
+          <p className="page-sub">{t("dl.subtitle")}</p>
         </div>
         <button type="button" className="btn btn-ghost" onClick={() => void api.clearCompleted().then(() => refreshTasks())}>
-          <Eraser size={15} /> 清空已完成
+          <Eraser size={15} /> {t("dl.clearCompleted")}
         </button>
       </div>
 
       <div className="stat-grid" style={{ marginBottom: 18 }}>
         <GlassCard className="stat-card" sheen>
-          <div className="stat-label">进行中</div>
+          <div className="stat-label">{t("dl.inProgress")}</div>
           <div className="big-number num">{activeCount}</div>
-          <div className="stat-foot text-xs text-3">实时速度 {formatSpeed(totalSpeed)}</div>
+          <div className="stat-foot text-xs text-3">{t("dl.realtimeSpeedShort", { speed: formatSpeed(totalSpeed) })}</div>
         </GlassCard>
         <GlassCard className="stat-card">
-          <div className="stat-label">已完成</div>
+          <div className="stat-label">{t("status.completed")}</div>
           <div className="big-number num">{completedCount}</div>
-          <div className="stat-foot text-xs text-3">共 {tasks.length} 个任务记录</div>
+          <div className="stat-foot text-xs text-3">{t("dl.totalRecords", { count: tasks.length })}</div>
         </GlassCard>
         <GlassCard className="stat-card">
-          <div className="field-label">单文件线程数：<span className="num">{threads}</span></div>
+          <div className="field-label">{t("dl.threadsPerFile")}<span className="num">{threads}</span></div>
           <input
             className="range" type="range" min={1} max={32} value={threads}
             onChange={(e) => setThreads(Number(e.target.value))}
-            onPointerUp={() => void saveSettings({ threadCount: threads }, { toast: "分片线程数已生效" })}
+            onPointerUp={() => void saveSettings({ threadCount: threads }, { toast: t("dl.threadsApplied") })}
           />
         </GlassCard>
         <GlassCard className="stat-card">
-          <div className="field-label">同时下载任务：<span className="num">{concurrency}</span></div>
+          <div className="field-label">{t("dl.concurrentTasks")}<span className="num">{concurrency}</span></div>
           <input
             className="range" type="range" min={1} max={8} value={concurrency}
             onChange={(e) => setConcurrency(Number(e.target.value))}
-            onPointerUp={() => void saveSettings({ maxConcurrentTasks: concurrency }, { toast: "并发任务数已生效" })}
+            onPointerUp={() => void saveSettings({ maxConcurrentTasks: concurrency }, { toast: t("dl.concurrencyApplied") })}
           />
         </GlassCard>
       </div>
@@ -132,15 +136,15 @@ export function DownloadsPage() {
           onChange={setTab}
           layoutId="dl-filter"
           options={[
-            { value: "all", label: `全部 (${tasks.length})` },
-            { value: "active", label: `进行中 (${activeCount})` },
-            { value: "completed", label: "已完成" },
-            { value: "failed", label: "异常" },
+            { value: "all", label: t("dl.allCount", { count: tasks.length }) },
+            { value: "active", label: t("dl.activeCount", { count: activeCount }) },
+            { value: "completed", label: t("status.completed") },
+            { value: "failed", label: t("status.abnormal") },
           ]}
         />
         <div className="input-icon-wrap" style={{ width: 240 }}>
           <Search size={14} />
-          <input className="input" placeholder="搜索文件名…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="input" placeholder={t("dl.searchFilePlaceholder")} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
 
@@ -148,20 +152,20 @@ export function DownloadsPage() {
         <GlassCard className="p-6">
           <EmptyState
             icon={<Download size={28} />}
-            title="还没有下载任务"
-            desc="去「极速解析」粘贴网盘分享链接，或直接给 AI 发一句话让它用 plumedrive 工具帮你下载。"
+            title={t("dash.noDownloadTasks")}
+            desc={t("dl.emptyDesc")}
           />
         </GlassCard>
       ) : (
         <div className="flex" style={{ flexDirection: "column", gap: 12 }}>
           <AnimatePresence initial={false}>
-            {filtered.map((t) => {
-              const st = statusLabel(t.status);
-              const pct = t.totalBytes > 0 ? (t.receivedBytes / t.totalBytes) * 100 : (t.status === "completed" ? 100 : 0);
-              const running = t.status === "downloading";
+            {filtered.map((task) => {
+              const st = statusLabel(task.status, t);
+              const pct = task.totalBytes > 0 ? (task.receivedBytes / task.totalBytes) * 100 : (task.status === "completed" ? 100 : 0);
+              const running = task.status === "downloading";
               return (
                 <motion.div
-                  key={t.id}
+                  key={task.id}
                   layout
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -171,30 +175,30 @@ export function DownloadsPage() {
                   <GlassCard className="dl-card">
                     <div className="dl-head flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3" style={{ minWidth: 0 }}>
-                        <ProviderIcon id={t.provider} size={38} />
+                        <ProviderIcon id={task.provider} size={38} />
                         <div style={{ minWidth: 0 }}>
-                          <div className="dl-name truncate">{t.fileName}</div>
-                          <div className="dl-path truncate" title={t.savePath}>{t.savePath}</div>
+                          <div className="dl-name truncate">{task.fileName}</div>
+                          <div className="dl-path truncate" title={task.savePath}>{task.savePath}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className={cn("pill sm", st.cls)}>{st.text}</span>
-                        {t.status === "downloading" && (
-                          <button className="icon-btn" title="暂停" onClick={() => void ctrl(t, "pause")} disabled={busyId === t.id + "pause"}><Pause size={15} /></button>
+                        {task.status === "downloading" && (
+                          <button className="icon-btn" title={t("dl.pause")} onClick={() => void ctrl(task, "pause")} disabled={busyId === task.id + "pause"}><Pause size={15} /></button>
                         )}
-                        {(t.status === "paused" || t.status === "queued") && (
-                          <button className="icon-btn" title="继续下载" onClick={() => void ctrl(t, "resume")} disabled={busyId === t.id + "resume"}><Play size={15} /></button>
+                        {(task.status === "paused" || task.status === "queued") && (
+                          <button className="icon-btn" title={t("dl.resumeDownload")} onClick={() => void ctrl(task, "resume")} disabled={busyId === task.id + "resume"}><Play size={15} /></button>
                         )}
-                        {(t.status === "failed" || t.status === "cancelled") && (
-                          <button className="icon-btn" title="重试" onClick={() => void ctrl(t, "retry")}><RotateCcw size={15} /></button>
+                        {(task.status === "failed" || task.status === "cancelled") && (
+                          <button className="icon-btn" title={t("common.retry")} onClick={() => void ctrl(task, "retry")}><RotateCcw size={15} /></button>
                         )}
-                        {t.status === "completed" && (
+                        {task.status === "completed" && (
                           <>
-                            <button className="btn btn-sm btn-ghost" onClick={() => void openLocal(t, false)}><FolderOpen size={13} /> 打开文件</button>
-                            <button className="icon-btn" title="打开所在文件夹" onClick={() => void openLocal(t, true)}><ExternalLink size={14} /></button>
+                            <button className="btn btn-sm btn-ghost" onClick={() => void openLocal(task, false)}><FolderOpen size={13} /> {t("dl.openFile")}</button>
+                            <button className="icon-btn" title={t("dl.openContainingFolder")} onClick={() => void openLocal(task, true)}><ExternalLink size={14} /></button>
                           </>
                         )}
-                        <button className="icon-btn" title="移除记录" onClick={() => void ctrl(t, "remove")}><Trash2 size={15} /></button>
+                        <button className="icon-btn" title={t("dl.removeRecord")} onClick={() => void ctrl(task, "remove")}><Trash2 size={15} /></button>
                       </div>
                     </div>
 
@@ -203,22 +207,22 @@ export function DownloadsPage() {
                         <ProgressBar
                           value={pct}
                           striped={running}
-                          tone={t.status === "failed" ? "red" : t.status === "completed" ? "green" : "accent"}
+                          tone={task.status === "failed" ? "red" : task.status === "completed" ? "green" : "accent"}
                         />
                         <div className="dl-stats mt-2 flex items-center justify-between text-xs text-2">
-                          <span className="num">{formatBytes(t.receivedBytes)} / {t.totalBytes > 0 ? formatBytes(t.totalBytes) : "未知大小"}</span>
+                          <span className="num">{formatBytes(task.receivedBytes)} / {task.totalBytes > 0 ? formatBytes(task.totalBytes) : t("common.unknownSize")}</span>
                           <span className="num" style={{ color: running ? "var(--accent-solid)" : undefined, fontWeight: running ? 600 : 400 }}>
-                            {running ? formatSpeed(t.speedBps) : t.finishedAt ? formatTime(t.finishedAt) : ""}
+                            {running ? formatSpeed(task.speedBps) : task.finishedAt ? formatTime(task.finishedAt) : ""}
                           </span>
                         </div>
                       </div>
                       <div className="shrink-0 flex items-center gap-2">
                         <span className="dl-pct num text-sm fw-600">{pct.toFixed(1)}%</span>
-                        {running && <div className="dl-spark" style={{ width: 76 }}><Sparkline data={t.speedHistory || []} height={28} /></div>}
+                        {running && <div className="dl-spark" style={{ width: 76 }}><Sparkline data={task.speedHistory || []} height={28} /></div>}
                       </div>
                     </div>
-                    {t.error && (
-                      <div className="mt-2 text-xs" style={{ color: "#fb7185" }}>错误原因：{t.error}</div>
+                    {task.error && (
+                      <div className="mt-2 text-xs" style={{ color: "#fb7185" }}>{t("dl.errorReason", { error: localizedBackendText(task.error) })}</div>
                     )}
                   </GlassCard>
                 </motion.div>

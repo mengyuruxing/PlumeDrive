@@ -24,6 +24,8 @@ import type {
   TransferTaskInfo,
   WebDavStatus,
 } from "../../core/src/types";
+import { tGlobal } from "./i18n/core";
+import { localizedBackendText } from "./i18n/backendText";
 
 export type DesktopBridgeLike = NonNullable<Window["plumeDesktop"]>;
 
@@ -149,7 +151,8 @@ async function request<T>(method: string, path: string, body?: unknown, opts?: {
     if (!res.ok) {
       const errObj = (data as { error?: { code?: string; message?: string } } | undefined)?.error;
       const code = errObj?.code || `HTTP_${res.status}`;
-      const message = errObj?.message || (typeof data === "string" && data ? data : `请求失败（HTTP ${res.status}）`);
+      const serverMessage = errObj?.message || (typeof data === "string" && data.trim() ? data : "");
+      const message = serverMessage ? localizedBackendText(serverMessage) : tGlobal("api.httpFailed", { status: res.status });
       throw new ApiError(code, message, res.status);
     }
     return data as T;
@@ -157,9 +160,9 @@ async function request<T>(method: string, path: string, body?: unknown, opts?: {
     if (e instanceof ApiError) throw e;
     const err = e as Error;
     if (err?.name === "AbortError") {
-      throw new ApiError("TIMEOUT", "请求超时，请检查后端服务是否在运行。", 0);
+      throw new ApiError("TIMEOUT", tGlobal("api.timeout"), 0);
     }
-    throw new ApiError("NETWORK_ERROR", "无法连接后端核心服务，请确认 PlumeDrive 服务已启动。", 0);
+    throw new ApiError("NETWORK_ERROR", tGlobal("api.networkError"), 0);
   } finally {
     window.clearTimeout(timer);
     opts?.signal?.removeEventListener("abort", onOuterAbort);
@@ -290,10 +293,10 @@ export function isNetworkError(e: unknown): boolean {
   return e instanceof ApiError && (e.code === "NETWORK_ERROR" || e.code === "TIMEOUT");
 }
 
-export function errorMessage(e: unknown, fallback = "未知错误"): string {
+export function errorMessage(e: unknown, fallback?: string): string {
   if (e instanceof ApiError) return e.message;
   if (e instanceof Error) return e.message;
-  return String(e ?? "未知错误");
+  return String(e ?? fallback ?? tGlobal("common.unknownError"));
 }
 
 export type { ServerEvent, McpLogEntry };

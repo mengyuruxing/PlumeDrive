@@ -4,6 +4,7 @@
  */
 import type { RemoteFile } from "../../core/src/types";
 import type { DesktopBridgeLike } from "./api";
+import { tGlobal } from "./i18n/core";
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -45,28 +46,28 @@ export function formatClock(ts: number | undefined | null): string {
 }
 
 export function timeAgo(ts: number | undefined | null): string {
-  if (!ts) return "从未";
+  if (!ts) return tGlobal("time.never");
   const diff = Math.max(0, Date.now() - ts);
   const sec = Math.floor(diff / 1000);
-  if (sec < 10) return "刚刚";
-  if (sec < 60) return `${sec} 秒前`;
+  if (sec < 10) return tGlobal("time.justNow");
+  if (sec < 60) return tGlobal("time.secondsAgo", { count: sec });
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 60) return tGlobal("time.minutesAgo", { count: min });
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr} 小时前`;
+  if (hr < 24) return tGlobal("time.hoursAgo", { count: hr });
   const day = Math.floor(hr / 24);
-  if (day < 30) return `${day} 天前`;
+  if (day < 30) return tGlobal("time.daysAgo", { count: day });
   return formatTime(ts).slice(0, 10);
 }
 
 export function formatDuration(sec: number | undefined | null): string {
   const s = Math.max(0, Math.floor(sec || 0));
-  if (s < 60) return `${s} 秒`;
+  if (s < 60) return tGlobal("time.durationSeconds", { s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} 分 ${s % 60} 秒`;
+  if (m < 60) return tGlobal("time.durationMinSec", { m, s: s % 60 });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} 小时 ${m % 60} 分`;
-  return `${Math.floor(h / 24)} 天 ${h % 24} 小时`;
+  if (h < 24) return tGlobal("time.durationHourMin", { h, m: m % 60 });
+  return tGlobal("time.durationDayHour", { d: Math.floor(h / 24), h: h % 24 });
 }
 
 export function clamp(n: number, min: number, max: number): number {
@@ -118,9 +119,10 @@ export function fileKind(file: Pick<RemoteFile, "name" | "isDir" | "mimeType">):
   return "file";
 }
 
-export function getErrorMessage(e: unknown, fallback = "操作失败"): string {
-  if (e && typeof e === "object" && "message" in e) return String((e as { message?: unknown }).message || fallback);
-  return fallback;
+export function getErrorMessage(e: unknown, fallback?: string): string {
+  const fb = fallback ?? tGlobal("common.opFailed");
+  if (e && typeof e === "object" && "message" in e) return String((e as { message?: unknown }).message || fb);
+  return fb;
 }
 
 /** 节流：确保每 ms 最多执行一次（用于 resize/滚动等） */

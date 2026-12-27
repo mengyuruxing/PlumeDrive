@@ -11,6 +11,7 @@ import {
 import { useApp } from "../store";
 import { MCP_FALLBACK_TOOL_COUNT } from "../mcp-fallback";
 import { cn, formatBytes, formatSpeed, formatTime } from "../utils";
+import { useI18n } from "../i18n/context";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { GlassCard, ProgressBar, SPRING_SOFT } from "../components/ui";
 
@@ -44,7 +45,8 @@ function AnimatedNumber({ value, decimals = 0, suffix }: { value: number; decima
 }
 
 export function DashboardPage() {
-  const { navigate, openAccountModal, providers, accounts, tasks, overview, mcpStatus, settings } = useApp();
+  const { navigate, openAccountModal, providers, providerMeta, accounts, tasks, overview, mcpStatus, settings } = useApp();
+  const { t } = useI18n();
 
   const activeTasks = tasks.filter((t) => t.status === "downloading" || t.status === "queued");
   const completedTasks = tasks.filter((t) => t.status === "completed");
@@ -59,25 +61,25 @@ export function DashboardPage() {
       {/* 顶部状态横幅：仅保留两个主入口，具体解析与登录去各自专属页面完成 */}
       <motion.section className="glass hero-card dash-hero-compact" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={SPRING_SOFT}>
         <div className="dash-hero-main">
-          <div className="eyebrow"><Sparkles size={12} /> PLUMEDRIVE · 工作台概览</div>
-          <h1 className="hero-title">把网盘，交给一句话。</h1>
+          <div className="eyebrow"><Sparkles size={12} /> {t("dash.eyebrow")}</div>
+          <h1 className="hero-title">{t("dash.tagline")}</h1>
           <div className="hero-sub">
-            <span>已登录 {activeAccounts} 个网盘账号</span>
+            <span>{t("dash.loggedInAccounts", { count: activeAccounts })}</span>
             <span className="sep">·</span>
-            <span>MCP 服务{mcpStatus.enabled ? "运行中" : "已关闭"}</span>
+            <span>{t("mcp.service")} · {mcpStatus.enabled ? t("status.running") : t("status.off")}</span>
             <span className="sep">·</span>
-            <span>共支持 {providers.length || 12} 个平台</span>
+            <span>{t("dash.supportedPlatforms", { count: providers.length || 12 })}</span>
           </div>
         </div>
         <div className="dash-hero-actions">
           <button type="button" className="btn btn-primary" onClick={() => navigate("parse")}>
             <Sparkles size={15} />
-            极速解析链接
+            {t("dash.quickParse")}
             <ArrowRight size={14} />
           </button>
           <button type="button" className="btn" onClick={() => openAccountModal()}>
             <Plus size={15} />
-            添加网盘账号
+            {t("common.addNetdiskAccount")}
           </button>
         </div>
       </motion.section>
@@ -86,42 +88,42 @@ export function DashboardPage() {
       <div className="stat-grid dash-stat-clickable">
         <div onClick={() => navigate("accounts")} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && navigate("accounts")}>
           <StatCard
-            label="已连接网盘账号"
+            label={t("dash.connectedAccounts")}
             icon={<ShieldCheck size={15} />}
             tint="#38bdf8"
             tint2="#6366f1"
             value={<><AnimatedNumber value={activeAccounts} /><span className="stat-unit">/ {providers.length || 12}</span></>}
-            foot={accounts.length > activeAccounts ? `${accounts.length - activeAccounts} 个账号需重新登录` : accounts.length ? "全部账号状态正常 · 点击查看" : "尚未登录网盘 · 点击前往添加"}
+            foot={accounts.length > activeAccounts ? t("dash.needReloginCount", { count: accounts.length - activeAccounts }) : accounts.length ? t("dash.allAccountsOk") : t("dash.noAccountsYet")}
           />
         </div>
         <div onClick={() => navigate("downloads")} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && navigate("downloads")}>
           <StatCard
-            label="下载中任务"
+            label={t("dash.activeDownloads")}
             icon={<Download size={15} />}
             tint="#a855f7"
             tint2="#ec4899"
-            value={<><AnimatedNumber value={activeTasks.length} /><span className="stat-unit">个</span></>}
-            foot={totalSpeed > 0 ? `实时总速度 ${formatSpeed(totalSpeed)}` : "当前没有进行中的下载"}
+            value={<AnimatedNumber value={activeTasks.length} />}
+            foot={totalSpeed > 0 ? t("dash.realtimeSpeed", { speed: formatSpeed(totalSpeed) }) : t("dash.noActiveDownloads")}
           />
         </div>
         <div onClick={() => navigate("downloads")} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && navigate("downloads")}>
           <StatCard
-            label="累计下载流量"
+            label={t("dash.totalTraffic")}
             icon={<CloudDownload size={15} />}
             tint="#34d399"
             tint2="#10b981"
             value={<AnimatedNumber value={totalDownloaded / 1024 ** 2} decimals={totalDownloaded > 0 && totalDownloaded < 10 * 1024 ** 2 ? 1 : 0} suffix="MB" />}
-            foot={`已完成 ${completedTasks.length} 个任务${overview?.completedDownloads ? ` · 历史累计 ${Math.max(overview.completedDownloads, completedTasks.length)} 个` : ""}`}
+            foot={overview?.completedDownloads ? t("dash.completedSummaryHistory", { count: completedTasks.length, total: Math.max(overview.completedDownloads, completedTasks.length) }) : t("dash.completedSummary", { count: completedTasks.length })}
           />
         </div>
         <div onClick={() => navigate("mcp")} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && navigate("mcp")}>
           <StatCard
-            label="MCP 已暴露工具"
+            label={t("dash.mcpExposedTools")}
             icon={<Bot size={15} />}
             tint="#fbbf24"
             tint2="#fb7185"
-            value={<><AnimatedNumber value={mcpToolCount} /><span className="stat-unit">个</span></>}
-            foot={mcpStatus.enabled ? `服务运行中 · 端口 ${settings.mcp.port} · 点击配置` : "MCP 服务已关闭 · 点击前往开启"}
+            value={<AnimatedNumber value={mcpToolCount} />}
+            foot={mcpStatus.enabled ? t("dash.mcpRunningFoot", { port: settings.mcp.port }) : t("dash.mcpOffFoot")}
           />
         </div>
       </div>
@@ -130,38 +132,38 @@ export function DashboardPage() {
       <div className="dash-overview-grid">
         <GlassCard className="dash-panel">
           <div className="dash-panel-head">
-            <span className="dash-panel-title"><Download size={16} style={{ color: "var(--accent-1)" }} /> 最近下载</span>
+            <span className="dash-panel-title"><Download size={16} style={{ color: "var(--accent-1)" }} /> {t("dash.recentDownloads")}</span>
             <button type="button" className="link-btn" style={{ fontSize: 12.5 }} onClick={() => navigate("downloads")}>
-              查看全部 <ChevronRight size={14} />
+              {t("dash.viewAll")} <ChevronRight size={14} />
             </button>
           </div>
           {recentTasks.length === 0 ? (
             <div className="dash-empty-box">
               <CloudDownload size={26} style={{ color: "var(--text-3)" }} />
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-2)" }}>还没有下载任务</div>
-              <p style={{ margin: 0, fontSize: "12px", color: "var(--text-3)", textAlign: "center" }}>去「极速解析」粘贴分享链接，文件会直接多线程下载到本机硬盘。</p>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-2)" }}>{t("dash.noDownloadTasks")}</div>
+              <p style={{ margin: 0, fontSize: "12px", color: "var(--text-3)", textAlign: "center" }}>{t("dash.noDownloadHint")}</p>
               <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 4 }} onClick={() => navigate("parse")}>
-                <Sparkles size={13} /> 去极速解析
+                <Sparkles size={13} /> {t("common.goParse")}
               </button>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column" }}>
-              {recentTasks.map((t) => {
-                const pct = t.totalBytes > 0 ? Math.min(100, (t.receivedBytes / t.totalBytes) * 100) : t.status === "completed" ? 100 : 0;
-                const tone = t.status === "completed" ? "green" : t.status === "failed" ? "red" : t.status === "paused" ? "amber" : "accent";
+              {recentTasks.map((task) => {
+                const pct = task.totalBytes > 0 ? Math.min(100, (task.receivedBytes / task.totalBytes) * 100) : task.status === "completed" ? 100 : 0;
+                const tone = task.status === "completed" ? "green" : task.status === "failed" ? "red" : task.status === "paused" ? "amber" : "accent";
                 return (
-                  <div key={t.id} className="dash-list-row" onClick={() => navigate("downloads")} title="点击查看下载管理">
-                    <ProviderIcon id={t.provider || "direct"} size={34} />
+                  <div key={task.id} className="dash-list-row" onClick={() => navigate("downloads")} title={t("dash.clickForDownloads")}>
+                    <ProviderIcon id={task.provider || "direct"} size={34} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="truncate" style={{ fontSize: 13, fontWeight: 600 }}>{t.fileName}</div>
+                      <div className="truncate" style={{ fontSize: 13, fontWeight: 600 }}>{task.fileName}</div>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 5 }}>
-                        <ProgressBar value={pct} tone={tone} thin className="grow" striped={t.status === "downloading"} />
+                        <ProgressBar value={pct} tone={tone} thin className="grow" striped={task.status === "downloading"} />
                         <span className="num" style={{ fontSize: 11.5, color: "var(--text-2)", minWidth: 76, textAlign: "right" }}>
-                          {t.status === "downloading" ? formatSpeed(t.speedBps) : t.status === "completed" ? formatBytes(t.totalBytes) : t.status === "failed" ? "下载失败" : `${pct.toFixed(0)}%`}
+                          {task.status === "downloading" ? formatSpeed(task.speedBps) : task.status === "completed" ? formatBytes(task.totalBytes) : task.status === "failed" ? t("dash.downloadFailed") : `${pct.toFixed(0)}%`}
                         </span>
                       </div>
                     </div>
-                    <span style={{ fontSize: 11, color: "var(--text-3)", flex: "none" }}>{formatTime(t.updatedAt || t.createdAt).slice(5, 16)}</span>
+                    <span style={{ fontSize: 11, color: "var(--text-3)", flex: "none" }}>{formatTime(task.updatedAt || task.createdAt).slice(5, 16)}</span>
                   </div>
                 );
               })}
@@ -171,31 +173,31 @@ export function DashboardPage() {
 
         <GlassCard className="dash-panel">
           <div className="dash-panel-head">
-            <span className="dash-panel-title"><FolderOpen size={16} style={{ color: "var(--accent-1)" }} /> 已登录网盘</span>
+            <span className="dash-panel-title"><FolderOpen size={16} style={{ color: "var(--accent-1)" }} /> {t("dash.loggedInDrives")}</span>
             <button type="button" className="link-btn" style={{ fontSize: 12.5 }} onClick={() => navigate("accounts")}>
-              管理账号 <ChevronRight size={14} />
+              {t("dash.manageAccounts")} <ChevronRight size={14} />
             </button>
           </div>
           {accounts.length === 0 ? (
             <div className="dash-empty-box">
               <ShieldCheck size={26} style={{ color: "var(--text-3)" }} />
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-2)" }}>尚未登录网盘</div>
-              <p style={{ margin: 0, fontSize: "12px", color: "var(--text-3)", textAlign: "center" }}>在账号中心网页登录一次后，AI 和你都可以直接下载网盘文件。</p>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-2)" }}>{t("dash.noDriveLoggedIn")}</div>
+              <p style={{ margin: 0, fontSize: "12px", color: "var(--text-3)", textAlign: "center" }}>{t("dash.noDriveHint")}</p>
               <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 4 }} onClick={() => navigate("accounts")}>
-                前往账号中心 <ArrowRight size={13} />
+                {t("dash.goAccounts")} <ArrowRight size={13} />
               </button>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column" }}>
               {accounts.slice(0, 6).map((acc) => {
-                const meta = providers.find((p) => p.id === acc.provider);
+                const meta = providerMeta(acc.provider);
                 const ok = acc.status === "active";
                 return (
                   <div
                     key={acc.id}
                     className="dash-list-row"
                     onClick={() => navigate("files", { accountId: acc.id })}
-                    title={ok ? "点击浏览该网盘文件" : "点击查看账号详情"}
+                    title={ok ? t("dash.clickBrowseDrive") : t("dash.clickAccountDetail")}
                   >
                     <ProviderIcon id={acc.provider} size={32} />
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -204,14 +206,14 @@ export function DashboardPage() {
                     </div>
                     <span className={cn("pill xs", ok ? "green" : "gray")}>
                       <span className={cn("dot", ok ? "green" : "gray")} style={{ width: 5, height: 5 }} />
-                      {ok ? "正常" : "需验证"}
+                      {ok ? t("common.normal") : t("dash.needVerify")}
                     </span>
                   </div>
                 );
               })}
               {accounts.length > 6 && (
                 <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8, alignSelf: "center" }} onClick={() => navigate("accounts")}>
-                  查看其余 {accounts.length - 6} 个账号
+                  {t("dash.viewRemainingAccounts", { count: accounts.length - 6 })}
                 </button>
               )}
             </div>

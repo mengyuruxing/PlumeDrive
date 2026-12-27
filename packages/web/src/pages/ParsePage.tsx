@@ -34,6 +34,9 @@ import { api, errorMessage, isNetworkError, type ApiError } from "../api";
 import { useApp } from "../store";
 import type { ParsedUrl, ProviderId, RemoteFile, ShareParseResult } from "../../../core/src/types";
 import { cn, copyText, formatBytes, formatTime } from "../utils";
+import { useI18n } from "../i18n/context";
+import { getActiveLocale, tGlobal } from "../i18n/core";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { FileKindIcon } from "../components/FileVisuals";
 import { EmptyState, GlassCard, InlineError, ModalCloseButton, ModalShell, SPRING_CRISP, useMouseGlow } from "../components/ui";
@@ -108,6 +111,7 @@ export function ParsePage() {
     providerMeta,
     refreshTasks,
   } = useApp();
+  const { t } = useI18n();
 
   const [input, setInput] = useState("");
   const [detected, setDetected] = useState<ParsedUrl[]>([]);
@@ -231,7 +235,7 @@ export function ParsePage() {
         return true;
       } catch (e) {
         const err = e as ApiError;
-        updateItem(key, (it) => ({ ...it, status: "error", error: errorMessage(e, "解析失败"), errorCode: err?.code }));
+        updateItem(key, (it) => ({ ...it, status: "error", error: errorMessage(e, tGlobal("parse.parseFailed")), errorCode: err?.code }));
         if (isNetworkError(e)) {
           // 全部失败时不再逐个弹 Toast，由页面错误卡片展示
         }
@@ -242,10 +246,10 @@ export function ParsePage() {
   );
 
   const handleDetectAndParse = useCallback(
-    async (rawText?: string) => {
+    async (rawText?: string, explicitPwd?: string) => {
       const content = (rawText ?? input).trim();
       if (!content) {
-        toast("info", "请先粘贴分享链接或整段文案");
+        toast("info", t("parse.pasteFirst"));
         textareaRef.current?.focus();
         return;
       }
@@ -281,9 +285,12 @@ export function ParsePage() {
           if (/https?:\/\//i.test(content) || /magnet:/i.test(content)) {
             toParse = [{ raw: content, url: content, provider: "unknown", valid: true }];
           } else {
-            setGlobalError("没有识别到可解析的网盘分享链接。请检查链接是否完整（支持夸克、百度、123、115、迅雷、UC、139、蓝奏、iLanzou、光鸭等）。");
+            setGlobalError(t("parse.noLinksDetected"));
             return;
           }
+        }
+        if (explicitPwd) {
+          toParse = toParse.map((d) => ({ ...d, pwd: d.pwd || explicitPwd }));
         }
         // 逐条解析（并发 3）
         const queue = [...toParse];
@@ -296,12 +303,12 @@ export function ParsePage() {
         });
         await Promise.all(workers);
       } catch (e) {
-        setGlobalError(errorMessage(e, "解析失败"));
+        setGlobalError(errorMessage(e, t("parse.parseFailed")));
       } finally {
         setParsingAll(false);
       }
     },
-    [input, parsingAll, detectText, fallbackDetect, activeUrl, parseOne, toast],
+    [input, parsingAll, detectText, fallbackDetect, activeUrl, parseOne, toast, t],
   );
 
   // 来自 Dashboard / 命令面板 / 历史的导航参数
@@ -348,7 +355,7 @@ export function ParsePage() {
       } catch (e) {
         updateItem(itemKey, (cur) => {
           const cache = new Map(cur.cache);
-          cache.set(folderId, { files: [], loaded: false, loading: false, error: errorMessage(e, "加载子目录失败") });
+          cache.set(folderId, { files: [], loaded: false, loading: false, error: errorMessage(e, tGlobal("parse.childrenLoadFailed")) });
           return { ...cur, cache };
         });
       }
@@ -457,7 +464,7 @@ export function ParsePage() {
     if (!it.result || it.status !== "ok") return;
     const ids = Array.from(it.selected);
     if (ids.length === 0) {
-      toast("info", "请先勾选要下载的文件或文件夹");
+      toast("info", t("parse.selectDownloadFiles"));
       return;
     }
     setDownloadingKeys((prev) => new Set(prev).add(it.key));
@@ -468,16 +475,16 @@ export function ParsePage() {
         targetDir: targetDir.trim() || undefined,
       });
       const n = res.tasks?.length || 0;
-      toast("success", `已创建 ${n} 个下载任务，保存至 ${targetDir || settings.downloadDir}${res.message ? ` · ${res.message}` : ""}`, "开始下载");
+        toast("success", t("parse.downloadCreatedToast", { count: n, dir: targetDir || settings.downloadDir, extra: res.message ? ` · ${localizedBackendText(res.message)}` : "" }), t("accounts.startDownload"));
       void refreshTasks();
       // 清除该条已选项，方便继续下下一批
       updateItem(it.key, (cur) => ({ ...cur, selected: new Set() }));
     } catch (e) {
       const err = e as ApiError;
       if (err?.isAuth) {
-        openAccountModal(it.result.provider as ProviderId, { reason: "下载该分享需要登录对应网盘账号，请先登录后重试。" });
+        openAccountModal(it.result.provider as ProviderId, { reason: t("parse.loginReasonDownload") });
       }
-      toast("error", errorMessage(e, "创建下载任务失败"), "下载失败");
+      toast("error", errorMessage(e, t("accounts.createTaskFailed")), t("dash.downloadFailed"));
     } finally {
       setDownloadingKeys((prev) => {
         const next = new Set(prev);
@@ -499,7 +506,7 @@ export function ParsePage() {
       }
     }
     const cur = targetDir || settings.downloadDir;
-    const entered = window.prompt("请输入目标保存目录（浏览器环境无法调起系统文件夹选择器）", cur);
+    const entered = window.prompt(t("parse.enterTargetDirPrompt"), cur);
     if (entered && entered.trim()) setTargetDir(entered.trim());
   };
 
@@ -507,7 +514,7 @@ export function ParsePage() {
   const openSaveDialog = (it: ParseItem) => {
     const ids = Array.from(it.selected);
     if (ids.length === 0) {
-      toast("info", "请先勾选要转存的文件或文件夹");
+      toast("info", t("parse.selectSaveFiles"));
       return;
     }
     const prov = it.result?.provider;
@@ -519,7 +526,7 @@ export function ParsePage() {
 
   const submitSave = async () => {
     if (!saveAccountId) {
-      toast("info", "请选择要转存到的网盘账号");
+      toast("info", t("parse.selectSaveAccount"));
       return;
     }
     const keys = saveDialog.keys;
@@ -539,10 +546,10 @@ export function ParsePage() {
             targetDir: saveDir.trim() || "0",
           });
           okCount++;
-          toast("success", res.message || `已转存 ${res.savedCount} 项到目标目录 ${res.targetDir || saveDir}`, "转存成功");
+        toast("success", (res.message ? localizedBackendText(res.message) : "") || t("parse.saveOkToast", { count: res.savedCount, dir: res.targetDir || saveDir }), t("tr.saveSuccess"));
           updateItem(key, (cur) => ({ ...cur, selected: new Set() }));
         } catch (e) {
-          toast("error", errorMessage(e, "转存失败"), "转存失败");
+          toast("error", errorMessage(e, t("parse.saveFailed")), t("parse.saveFailed"));
         }
       }
       if (okCount > 0) setSaveDialog({ open: false, keys: [] });
@@ -557,7 +564,7 @@ export function ParsePage() {
   const openHistory = (url: string, pwd?: string) => {
     setInput(url);
     setActiveUrl(url);
-    window.setTimeout(() => void handleDetectAndParse(pwd ? `${url} 提取码：${pwd}` : url), 40);
+    window.setTimeout(() => void handleDetectAndParse(url, pwd), 40);
   };
 
   // ── 统计 ────────────────────────────────────────────────────
@@ -575,10 +582,10 @@ export function ParsePage() {
         <div>
           <div className="eyebrow">
             <Sparkles size={12} />
-            极速解析
+            {t("nav.parse")}
           </div>
-          <h1 className="page-title">粘贴链接，剩下的交给云羽。</h1>
-          <p className="page-sub">一次粘贴多条分享链接或整段分享文案，自动识别平台与提取码，展开文件夹挑选文件，再一键直连下载到本机或转存到自己的网盘。</p>
+          <h1 className="page-title">{t("parse.heroTitle")}</h1>
+          <p className="page-sub">{t("parse.heroSub")}</p>
         </div>
       </div>
 
@@ -592,7 +599,7 @@ export function ParsePage() {
                 ref={textareaRef}
                 className="paste-textarea"
                 style={{ minHeight: 104 }}
-                placeholder="一次粘贴多条分享链接或整段分享文案…&#10;例如：&#10;https://pan.quark.cn/s/xxxx 提取码：abcd&#10;https://www.123pan.com/s/xxxx 密码:1234"
+                placeholder={t("parse.inputPlaceholder")}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -608,23 +615,23 @@ export function ParsePage() {
                   {detecting ? (
                     <span className="pill sm">
                       <LoaderCircle size={11} className="spin" />
-                      正在识别链接…
+                      {t("parse.detecting")}
                     </span>
                   ) : detected.length > 0 ? (
                     <span className="pill sm accent">
                       <Zap size={11} />
-                      已识别 {detected.length} 条链接
-                      {detected.filter((d) => d.pwd).length > 0 ? ` · ${detected.filter((d) => d.pwd).length} 个提取码` : ""}
+                      {t("parse.detectedCount", { count: detected.length })}
+                      {detected.filter((d) => d.pwd).length > 0 ? t("parse.pwdCountSuffix", { count: detected.filter((d) => d.pwd).length }) : ""}
                     </span>
                   ) : (
-                    <span className="text-xs text-3">支持一次粘贴多条，也可粘贴磁力链接 / HTTP 直链</span>
+                    <span className="text-xs text-3">{t("parse.pasteHint")}</span>
                   )}
                 </div>
                 <div className="paste-actions">
                   {input && (
                     <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setInput(""); setDetected([]); setActiveUrl(""); }}>
                       <X size={13} />
-                      清空
+                      {t("common.clear")}
                     </button>
                   )}
                   <motion.button
@@ -635,7 +642,7 @@ export function ParsePage() {
                     whileTap={{ scale: 0.96 }}
                   >
                     {parsingAll ? <LoaderCircle size={15} className="spin" /> : <Zap size={15} fill="currentColor" fillOpacity={0.24} />}
-                    {parsingAll ? "正在解析…" : activeUrl && detected.length > 1 ? "解析所选链接" : detected.length > 1 ? `解析全部 ${detected.length} 条` : "识别并解析"}
+                    {parsingAll ? t("parse.parsing") : activeUrl && detected.length > 1 ? t("parse.parseSelected") : detected.length > 1 ? t("parse.parseAllCount", { count: detected.length }) : t("parse.detectAndParse")}
                   </motion.button>
                 </div>
               </div>
@@ -662,7 +669,7 @@ export function ParsePage() {
                           layout
                           className={cn("detect-chip", selected && "selected")}
                           onClick={() => setActiveUrl(selected && detected.length > 1 ? "" : d.url)}
-                          title={`${d.url}\n点击选择只解析这一条；再次点击取消单选（解析全部）`}
+                          title={`${d.url}\n${t("parse.chipTitle")}`}
                           initial={{ opacity: 0, scale: 0.9, y: 6 }}
                           animate={{ opacity: 1, scale: 1, y: 0 }}
                           transition={{ ...SPRING_CRISP, delay: i * 0.03 }}
@@ -686,10 +693,10 @@ export function ParsePage() {
                               {d.pwd}
                             </span>
                           )}
-                          {!known && <span className="pill amber xs">未识别平台</span>}
+                          {!known && <span className="pill amber xs">{t("parse.unknownPlatform")}</span>}
                           {selected && detected.length > 1 && (
                             <span className="pill xs" style={{ background: "var(--accent-solid)", color: "#fff", borderColor: "transparent" }}>
-                              单选
+                              {t("parse.singleSelected")}
                             </span>
                           )}
                         </motion.button>
@@ -698,7 +705,7 @@ export function ParsePage() {
                   </div>
                   {detected.length > 1 && (
                     <div style={{ fontSize: 11.5, color: "var(--text-3)", marginTop: 7 }}>
-                      提示：默认批量解析全部有效链接；点击某条链接可切换为「只解析这一条」。
+                      {t("parse.chipTip")}
                     </div>
                   )}
                 </motion.div>
@@ -727,35 +734,34 @@ export function ParsePage() {
                 <div className="dock-row">
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 320px", minWidth: 0, flexWrap: "wrap", rowGap: 8 }}>
                     <FolderOpen size={16} style={{ color: "var(--accent-1)", flex: "none" }} />
-                    <span style={{ fontSize: 12.5, fontWeight: 620, color: "var(--text-2)", flex: "none" }}>保存到</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 620, color: "var(--text-2)", flex: "none" }}>{t("parse.saveTo")}</span>
                     <input
                       className="input sm mono"
                       style={{ flex: "1 1 160px", minWidth: 140 }}
                       value={targetDir}
-                      placeholder={settings.downloadDir || "默认下载目录"}
+                      placeholder={settings.downloadDir || t("common.defaultDir")}
                       onChange={(e) => setTargetDir(e.target.value)}
                       onBlur={() => {
                         const v = targetDir.trim();
                         if (v && v !== settings.downloadDir && backendOnline) {
-                          void saveSettings({ downloadDir: v }, { toast: "默认下载位置已更新" });
+                          void saveSettings({ downloadDir: v }, { toast: t("common.downloadDirUpdated") });
                         }
                       }}
-                      title="目标保存路径（修改并失焦后会同步为默认下载目录）"
+                      title={t("parse.saveDirTitle")}
                     />
-                    <button type="button" className="btn btn-sm" onClick={() => void pickDirectory()} title="选择文件夹">
+                    <button type="button" className="btn btn-sm" onClick={() => void pickDirectory()} title={t("common.selectFolder")}>
                       <FolderOpen size={13} />
-                      选择文件夹
+                      {t("common.selectFolder")}
                     </button>
                     {targetDir !== settings.downloadDir && (
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTargetDir(settings.downloadDir)} title="恢复默认下载目录">
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTargetDir(settings.downloadDir)} title={t("parse.restoreDefaultDir")}>
                         <RotateCcw size={13} />
                       </button>
                     )}
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto", flexWrap: "wrap" }}>
                     <span className="text-sm text-2" style={{ whiteSpace: "nowrap" }}>
-                      已选 <b style={{ color: "var(--text-1)" }} className="num">{totalSelected}</b> 项 · 共{" "}
-                      <b style={{ color: "var(--text-1)" }} className="num">{formatBytes(totalSelectedSize)}</b>
+                      {t("parse.selectedSummary", { count: totalSelected, size: formatBytes(totalSelectedSize) })}
                     </span>
                     <motion.button
                       type="button"
@@ -770,7 +776,7 @@ export function ParsePage() {
                       }}
                     >
                       {downloadingKeys.size > 0 ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}
-                      下载到本地
+                      {t("parse.downloadToLocal")}
                     </motion.button>
                     <motion.button
                       type="button"
@@ -788,10 +794,10 @@ export function ParsePage() {
                         setSaveDir("0");
                         setSaveDialog({ open: true, keys: selectedAllKeys });
                       }}
-                      title={accounts.length === 0 ? "还没有登录任何网盘账号（点击去添加）" : "转存到我的网盘"}
+                      title={accounts.length === 0 ? t("parse.noAccountClickAdd") : t("parse.saveToMyDrive")}
                     >
                       <Save size={15} />
-                      转存到我的网盘
+                      {t("parse.saveToMyDrive")}
                     </motion.button>
                   </div>
                 </div>
@@ -820,7 +826,7 @@ export function ParsePage() {
                   onLogin={() => {
                     const prov = String(it.result?.provider || it.source.provider || "");
                     openAccountModal(prov && prov !== "unknown" && prov !== "direct" ? (prov as ProviderId) : undefined, {
-                      reason: "解析或下载该链接需要对应网盘账号的登录态，登录后会自动重试。",
+                      reason: t("parse.loginReasonParse"),
                     });
                   }}
                 />
@@ -831,8 +837,8 @@ export function ParsePage() {
               <GlassCard style={{ padding: 0 }}>
                 <EmptyState
                   icon={<Sparkles size={28} />}
-                  title="解析结果会出现在这里"
-                  desc="粘贴分享链接后点击「识别并解析」。你可以展开分享里的文件夹逐层挑选文件，勾选后直接下载到本机，或转存到自己的网盘。"
+                  title={t("parse.emptyResultTitle")}
+                  desc={t("parse.emptyResultDesc")}
                 />
               </GlassCard>
             )}
@@ -845,10 +851,10 @@ export function ParsePage() {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "0 4px 10px" }}>
             <div style={{ fontSize: 14, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
               <History size={15} style={{ color: "var(--accent-1)" }} />
-              {sideTab === "fav" ? "收藏夹" : "解析历史"}
+              {sideTab === "fav" ? t("parse.favorites") : t("parse.history")}
             </div>
             {parseHistory.length > 0 && sideTab === "history" && (
-              <button type="button" className="icon-btn sm" title="清空未收藏的历史" onClick={() => clearHistory()}>
+              <button type="button" className="icon-btn sm" title={t("parse.clearUnfavHistory")} onClick={() => clearHistory()}>
                 <Trash2 size={13} />
               </button>
             )}
@@ -856,11 +862,11 @@ export function ParsePage() {
           <div className="segmented full" style={{ marginBottom: 8 }}>
             <button type="button" className={cn("segmented-item", sideTab === "history" && "active")} onClick={() => setSideTab("history")}>
               {sideTab === "history" && <motion.span layoutId="parse-side-tab" className="segmented-thumb" />}
-              <span>历史 {parseHistory.length}</span>
+              <span>{t("parse.historyCount", { count: parseHistory.length })}</span>
             </button>
             <button type="button" className={cn("segmented-item", sideTab === "fav" && "active")} onClick={() => setSideTab("fav")}>
               {sideTab === "fav" && <motion.span layoutId="parse-side-tab" className="segmented-thumb" />}
-              <span>收藏 {favs.length}</span>
+              <span>{t("parse.favCount", { count: favs.length })}</span>
             </button>
           </div>
 
@@ -869,12 +875,12 @@ export function ParsePage() {
               <div style={{ padding: "22px 10px", textAlign: "center", fontSize: 12.5, color: "var(--text-3)", lineHeight: 1.6 }}>
                 {sideTab === "fav" ? (
                   <>
-                    还没有收藏的链接。
+                    {t("parse.noFavLine1")}
                     <br />
-                    在历史记录上点击 <Star size={11} style={{ display: "inline", verticalAlign: "-1px" }} /> 即可收藏常用分享。
+                    {t("parse.noFavLine2")}
                   </>
                 ) : (
-                  "解析过的分享链接会记录在这里（仅保存在本机），点击可一键重新解析。"
+                  t("parse.historyEmptyDesc")
                 )}
               </div>
             ) : (
@@ -893,7 +899,7 @@ export function ParsePage() {
                         {h.pwd && (
                           <>
                             <span>·</span>
-                            <span className="mono">码 {h.pwd}</span>
+                            <span className="mono">{t("parse.codePrefix", { pwd: h.pwd })}</span>
                           </>
                         )}
                       </div>
@@ -902,13 +908,13 @@ export function ParsePage() {
                       <button
                         type="button"
                         className="icon-btn sm"
-                        title={h.fav ? "取消收藏" : "收藏"}
+                        title={h.fav ? t("parse.unfav") : t("parse.fav")}
                         onClick={() => toggleFavorite(h.id)}
                         style={{ color: h.fav ? "#fbbf24" : undefined }}
                       >
                         <Star size={13} fill={h.fav ? "currentColor" : "none"} />
                       </button>
-                      <button type="button" className="icon-btn sm" title="删除记录" onClick={() => removeHistory(h.id)}>
+                      <button type="button" className="icon-btn sm" title={t("parse.deleteRecord")} onClick={() => removeHistory(h.id)}>
                         <X size={13} />
                       </button>
                     </div>
@@ -925,7 +931,7 @@ export function ParsePage() {
         <div className="modal-head">
           <div style={{ fontSize: 16, fontWeight: 720, display: "flex", alignItems: "center", gap: 8 }}>
             <Save size={16} style={{ color: "var(--accent-1)" }} />
-            转存到我的网盘
+            {t("parse.saveToMyDrive")}
           </div>
           <ModalCloseButton onClick={() => !saving && setSaveDialog({ open: false, keys: [] })} />
         </div>
@@ -934,18 +940,18 @@ export function ParsePage() {
             <EmptyState
               compact
               icon={<KeyRound size={24} />}
-              title="还没有登录网盘账号"
-              desc="转存需要目标网盘的登录态，请先添加账号。"
+              title={t("parse.noAccountForSave")}
+              desc={t("parse.noAccountForSaveDesc")}
               action={
                 <button type="button" className="btn btn-primary" onClick={() => { setSaveDialog({ open: false, keys: [] }); openAccountModal(); }}>
-                  去添加账号
+                  {t("parse.goAddAccount")}
                 </button>
               }
             />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div className="field">
-                <label className="field-label">目标网盘账号</label>
+                <label className="field-label">{t("parse.targetDriveAccount")}</label>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   {accounts.map((a) => {
                     const meta = providerMeta(a.provider);
@@ -977,7 +983,7 @@ export function ParsePage() {
                             {a.nickname ? ` · ${a.nickname}` : ""}
                           </div>
                         </div>
-                        {a.status !== "active" && <span className="pill amber xs">待验证</span>}
+                        {a.status !== "active" && <span className="pill amber xs">{t("parse.pendingVerify")}</span>}
                         {active && <Check size={15} style={{ color: "var(--accent-1)", flex: "none" }} />}
                       </button>
                     );
@@ -986,22 +992,22 @@ export function ParsePage() {
               </div>
               <div className="field">
                 <label className="field-label" htmlFor="save-dir">
-                  目标目录 ID / 路径
+                  {t("parse.targetDirIdLabel")}
                 </label>
                 <input
                   id="save-dir"
                   className="input mono"
                   value={saveDir}
                   onChange={(e) => setSaveDir(e.target.value)}
-                  placeholder='默认 "0" 为根目录；WebDAV / OpenList 请填路径如 /downloads'
+                  placeholder={t("parse.saveDirPlaceholder")}
                 />
                 <div className="field-hint">
-                  大多数网盘根目录为 <span className="mono">0</span>；WebDAV / OpenList 使用路径（例如 <span className="mono">/Plume</span>）。
-                  {saveAccount && saveAccount.provider === "webdav" && " 当前目标为 WebDAV，请填写目录路径。"}
+                  {t("parse.saveDirHint")}
+                  {saveAccount && saveAccount.provider === "webdav" ? ` ${t("parse.webdavTargetNote")}` : ""}
                 </div>
               </div>
               <div className="field-hint">
-                将转存 <b style={{ color: "var(--text-1)" }}>{saveDialog.keys.length}</b> 个解析结果中已勾选的文件/文件夹，文件夹会由后端自动递归处理。
+                {t("parse.saveSelectedNote", { count: saveDialog.keys.length })}
               </div>
             </div>
           )}
@@ -1009,11 +1015,11 @@ export function ParsePage() {
         {accounts.length > 0 && (
           <div className="modal-foot">
             <button type="button" className="btn" disabled={saving} onClick={() => setSaveDialog({ open: false, keys: [] })}>
-              取消
+              {t("common.cancel")}
             </button>
             <motion.button type="button" className="btn btn-primary" disabled={saving || !saveAccountId} whileTap={{ scale: 0.96 }} onClick={() => void submitSave()}>
               {saving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
-              {saving ? "正在转存…" : "确认转存"}
+              {saving ? t("parse.savingToDrive") : t("parse.confirmSave")}
             </motion.button>
           </div>
         )}
@@ -1055,6 +1061,7 @@ function ParseResultCard({
   onLogin: () => void;
 }) {
   const { providerMeta, toast } = useApp();
+  const { t } = useI18n();
   const meta = providerMeta(item.result?.provider || item.source.provider);
   const res = item.result;
   const folderId = item.path.length ? item.path[item.path.length - 1].id : ROOT;
@@ -1088,14 +1095,14 @@ function ParseResultCard({
               {item.status === "parsing" && (
                 <span className="pill accent sm">
                   <LoaderCircle size={11} className="spin" />
-                  正在解析分享…
+                  {t("parse.parsingShare")}
                 </span>
               )}
               {res && (
                 <>
                   <span className="pill sm">
                     <FolderOpen size={11} />
-                    共 {res.totalCount ?? res.files.length} 项
+                    {t("parse.totalItems", { count: res.totalCount ?? res.files.length })}
                   </span>
                   <span className="pill sm">
                     <Download size={11} />
@@ -1104,10 +1111,10 @@ function ParseResultCard({
                   {res.pwd && (
                     <span className="pill accent sm mono">
                       <KeyRound size={10} />
-                      提取码 {res.pwd}
+                      {t("parse.extractCode", { pwd: res.pwd })}
                     </span>
                   )}
-                  {res.owner && <span className="pill sm gray">分享者：{res.owner}</span>}
+                  {res.owner && <span className="pill sm gray">{t("parse.ownerLabel", { owner: res.owner })}</span>}
                 </>
               )}
             </div>
@@ -1120,10 +1127,10 @@ function ParseResultCard({
                 <button
                   type="button"
                   className="icon-btn sm"
-                  title="复制分享链接"
+                  title={t("parse.copyShareLink")}
                   onClick={async () => {
-                    const ok = await copyText(res.pwd ? `${res.url} 提取码：${res.pwd}` : res.url);
-                    toast(ok ? "success" : "warning", ok ? "已复制分享链接" : "复制失败");
+                    const ok = await copyText(res.pwd ? t("parse.shareCopyWithPwd", { url: res.url, pwd: res.pwd }) : res.url);
+                    toast(ok ? "success" : "warning", ok ? t("parse.shareLinkCopied") : t("common.copyFailed"));
                   }}
                 >
                   <Copy size={12} />
@@ -1132,10 +1139,10 @@ function ParseResultCard({
             )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 2, flex: "none" }}>
-            <button type="button" className="icon-btn" title="重新解析" onClick={onReparse}>
+            <button type="button" className="icon-btn" title={t("parse.reparse")} onClick={onReparse}>
               <RefreshCw size={15} />
             </button>
-            <button type="button" className="icon-btn danger" title="移除这条结果" onClick={onRemove}>
+            <button type="button" className="icon-btn danger" title={t("parse.removeResult")} onClick={onRemove}>
               <X size={16} />
             </button>
           </div>
@@ -1154,7 +1161,7 @@ function ParseResultCard({
             ))}
             <div style={{ fontSize: 12, color: "var(--text-3)", display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
               <LoaderCircle size={13} className="spin" />
-              正在向 {meta.shortName} 请求分享信息，较大的分享可能需要几秒钟…
+              {t("parse.requestingInfo", { name: meta.shortName })}
             </div>
           </div>
         )}
@@ -1190,24 +1197,24 @@ function ParseResultCard({
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13.5, fontWeight: 680, marginBottom: 3 }}>
-                  {needsLogin ? `这条 ${meta.shortName} 分享需要登录后解析` : "解析失败"}
+                  {needsLogin ? t("parse.needsLoginTitle", { name: meta.shortName }) : t("parse.parseFailed")}
                 </div>
                 <div style={{ fontSize: 12.5, color: "var(--text-2)", lineHeight: 1.6, wordBreak: "break-word" }}>{item.error}</div>
-                {item.errorCode && <div className="mono" style={{ fontSize: 11, color: "var(--text-3)", marginTop: 4 }}>错误码：{item.errorCode}</div>}
+                {item.errorCode && <div className="mono" style={{ fontSize: 11, color: "var(--text-3)", marginTop: 4 }}>{t("parse.errorCodeLabel", { code: item.errorCode })}</div>}
                 <div style={{ display: "flex", gap: 8, marginTop: 11, flexWrap: "wrap" }}>
                   {needsLogin && item.source.provider !== "unknown" && (
                     <motion.button type="button" className="btn btn-primary btn-sm" whileTap={{ scale: 0.96 }} onClick={onLogin}>
                       <KeyRound size={13} />
-                      一键登录 {meta.shortName}
+                      {t("parse.quickLogin", { name: meta.shortName })}
                     </motion.button>
                   )}
                   <button type="button" className="btn btn-sm" onClick={onReparse}>
                     <RefreshCw size={13} />
-                    重试解析
+                    {t("parse.retryParse")}
                   </button>
                   {item.source.pwd && (
                     <span className="pill sm gray mono" style={{ alignSelf: "center" }}>
-                      已带提取码 {item.source.pwd}
+                      {t("parse.withPwdBadge", { pwd: item.source.pwd })}
                     </span>
                   )}
                 </div>
@@ -1216,7 +1223,7 @@ function ParseResultCard({
             {!isAuthError && /提取码|密码/.test(item.error || "") && (
               <div style={{ marginTop: 10, display: "flex", gap: 8, alignItems: "center" }}>
                 <KeyRound size={14} style={{ color: "var(--text-3)" }} />
-                <span className="text-xs text-3">提取码识别错误时，可以把它附在链接文本后面重新粘贴（例如：链接 提取码：abcd）。</span>
+                <span className="text-xs text-3">{t("parse.pwdTip")}</span>
               </div>
             )}
           </div>
@@ -1240,7 +1247,7 @@ function ParseResultCard({
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 14px 8px 18px", flexWrap: "wrap" }}>
               <div className="breadcrumb">
                 <button type="button" className={cn(item.path.length === 0 && "current")} onClick={onGoRoot}>
-                  根目录
+                  {t("common.rootDir")}
                 </button>
                 {item.path.map((seg, i) => (
                   <span key={`${seg.id}-${i}`} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
@@ -1253,13 +1260,13 @@ function ParseResultCard({
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => onSelectAll(!allChecked)}>
-                  {allChecked ? "取消全选" : "全选本层"}
+                  {allChecked ? t("common.unselectAll") : t("parse.selectAllLayer")}
                 </button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={onInvert}>
-                  反选
+                  {t("common.invertSelection")}
                 </button>
                 <span className="pill sm accent">
-                  已选 {stats.count} 项 · {formatBytes(stats.size)}
+                  {t("parse.selectedSummary", { count: stats.count, size: formatBytes(stats.size) })}
                 </span>
               </div>
             </div>
@@ -1271,7 +1278,7 @@ function ParseResultCard({
               ) : folderCache?.loading ? (
                 <div style={{ padding: "26px 10px", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, color: "var(--text-2)", fontSize: 13 }}>
                   <LoaderCircle size={16} className="spin" />
-                  正在读取文件夹内容…
+                  {t("parse.readingFolder")}
                 </div>
               ) : folderCache?.error ? (
                 <div style={{ padding: "16px 10px" }}>
@@ -1282,14 +1289,14 @@ function ParseResultCard({
                   <div className="empty-orb" style={{ width: 48, height: 48, borderRadius: 16 }}>
                     <FolderOpen size={22} />
                   </div>
-                  <div style={{ fontSize: 13, color: "var(--text-2)" }}>这个文件夹是空的</div>
+                  <div style={{ fontSize: 13, color: "var(--text-2)" }}>{t("parse.folderEmpty")}</div>
                 </div>
               )}
             </div>
 
             {/* 提示说明：下载与转存统一由列表上方操作栏执行，避免重复按钮 */}
             <div style={{ padding: "10px 18px 12px", borderTop: "1px solid var(--divider)", fontSize: 11.5, color: "var(--text-3)", lineHeight: 1.5 }}>
-              提示：勾选文件夹会由后端自动递归展开其中所有文件；双击文件夹可进入查看。勾选后在上方「下载到本地」统一下载。
+              {t("parse.resultTip")}
             </div>
           </>
         )}
@@ -1309,7 +1316,7 @@ function fileRows(
   // 文件夹在前、文件在后，按名称排序
   const sorted = [...files].sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return (a.name || "").localeCompare(b.name || "", "zh-CN");
+    return (a.name || "").localeCompare(b.name || "", getActiveLocale());
   });
   return sorted.map((f, idx) => {
     const checked = item.selected.has(f.id);
@@ -1326,7 +1333,7 @@ function fileRows(
           className={cn("tree-checkbox", checked && "checked")}
           role="checkbox"
           aria-checked={checked}
-          aria-label={`选择 ${f.name}`}
+          aria-label={tGlobal("files.selectItemAria", { name: f.name })}
           onClick={() => onToggle(f)}
         >
           {checked && <Check size={12} strokeWidth={3} />}
@@ -1337,7 +1344,7 @@ function fileRows(
           onClick={() => {
             if (f.isDir) onOpenFolder({ id: f.id, name: f.name });
           }}
-          title={f.isDir ? "点击进入文件夹" : f.name}
+          title={f.isDir ? tGlobal("parse.clickEnterFolder") : f.name}
           style={{ cursor: f.isDir ? "pointer" : "default" }}
         >
           <FileKindIcon file={f} />
@@ -1345,7 +1352,7 @@ function fileRows(
             {f.name}
           </span>
           {f.isDir ? (
-            <span className="pill xs gray">文件夹</span>
+            <span className="pill xs gray">{tGlobal("common.folder")}</span>
           ) : (
             <span className="num text-xs text-2" style={{ flex: "none", minWidth: 72, textAlign: "right" }}>
               {formatBytes(f.size)}

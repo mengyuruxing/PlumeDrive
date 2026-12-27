@@ -27,6 +27,10 @@ import { api, errorMessage } from "../api";
 import { useApp } from "../store";
 import type { AccountInfo, ProviderId, ProviderMeta, RemoteFile } from "../../../core/src/types";
 import { cn, copyText, formatBytes, formatTime, timeAgo } from "../utils";
+import { useI18n } from "../i18n/context";
+import { tGlobal } from "../i18n/core";
+import { localizeProviderMeta, localizedProviderDescription, localizedProviderTips } from "../i18n/providerCopy";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { FileKindIcon } from "../components/FileVisuals";
 import { EmptyState, GlassCard, InlineError, ModalCloseButton, ModalShell, SPRING_CRISP, useMouseGlow } from "../components/ui";
@@ -34,22 +38,22 @@ import { EmptyState, GlassCard, InlineError, ModalCloseButton, ModalShell, SPRIN
 function statusMeta(status: AccountInfo["status"]): { dot: string; label: string; cls: string } {
   switch (status) {
     case "active":
-      return { dot: "green", label: "正常", cls: "green" };
+      return { dot: "green", label: tGlobal("account.statusActive"), cls: "green" };
     case "checking":
-      return { dot: "amber pulse", label: "校验中", cls: "amber" };
+      return { dot: "amber pulse", label: tGlobal("account.statusChecking"), cls: "amber" };
     case "expired":
-      return { dot: "red", label: "已过期 · 需重登", cls: "red" };
+      return { dot: "red", label: tGlobal("account.statusExpired"), cls: "red" };
     default:
-      return { dot: "gray", label: "未验证", cls: "gray" };
+      return { dot: "gray", label: tGlobal("account.statusUnknown"), cls: "gray" };
   }
 }
 
 function authLabel(auth: AccountInfo["authMethod"]): string {
   switch (auth) {
     case "cookie": return "Cookie";
-    case "qr": return "扫码";
+    case "qr": return tGlobal("auth.qr");
     case "token": return "Token";
-    case "password": return "账密";
+    case "password": return tGlobal("auth.password");
     case "oauth": return "OAuth";
     default: return auth || "—";
   }
@@ -58,13 +62,15 @@ function authLabel(auth: AccountInfo["authMethod"]): string {
 export function AccountsPage() {
   const {
     accounts,
-    providers,
+    providers: rawProviders,
     refreshAccounts,
     openAccountModal,
     navigate,
     toast,
     backendOnline,
   } = useApp();
+  const { t, locale } = useI18n();
+  const providers = useMemo(() => rawProviders.map((p) => localizeProviderMeta(p, locale)), [rawProviders, locale]);
 
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -105,10 +111,10 @@ export function AccountsPage() {
     try {
       const next = await api.verifyAccount(acc.id);
       await refreshAccounts();
-      if (next?.status === "active") toast("success", `「${next.label}」验证通过，登录状态正常`);
-      else toast("warning", `「${next.label}」${next?.statusMessage || "登录状态异常，请重新登录"}`, "需要重新登录");
+      if (next?.status === "active") toast("success", t("accounts.verifyOk", { label: next.label }));
+      else toast("warning", t("accounts.verifyWarn", { label: next.label, message: next?.statusMessage ? localizedBackendText(next.statusMessage) : t("accounts.loginAbnormal") }), t("common.needRelogin"));
     } catch (e) {
-      toast("error", errorMessage(e, "验证失败"));
+      toast("error", errorMessage(e, t("accounts.verifyFailed")));
       void refreshAccounts();
     } finally {
       setVerifying(null);
@@ -121,10 +127,10 @@ export function AccountsPage() {
     try {
       await api.deleteAccount(deleting.id);
       await refreshAccounts();
-      toast("success", `已删除账号「${deleting.label}」`);
+      toast("success", t("accounts.deletedToast", { label: deleting.label }));
       setDeleting(null);
     } catch (e) {
-      toast("error", errorMessage(e, "删除账号失败"));
+      toast("error", errorMessage(e, t("accounts.deleteFailed")));
     } finally {
       setDeletingBusy(false);
     }
@@ -134,17 +140,17 @@ export function AccountsPage() {
     if (!editing) return;
     const value = editing.value.trim();
     if (!value) {
-      toast("warning", "备注名称不能为空");
+      toast("warning", t("accounts.labelEmpty"));
       return;
     }
     setSavingLabel(true);
     try {
       await api.relabelAccount(editing.id, value);
       await refreshAccounts();
-      toast("success", "备注已更新");
+      toast("success", t("accounts.labelUpdated"));
       setEditing(null);
     } catch (e) {
-      toast("error", errorMessage(e, "修改备注失败"));
+      toast("error", errorMessage(e, t("accounts.labelFailed")));
     } finally {
       setSavingLabel(false);
     }
@@ -154,12 +160,12 @@ export function AccountsPage() {
   const runSearch = useCallback(async () => {
     const kw = keyword.trim();
     if (!kw) {
-      toast("info", "请输入要搜索的文件名关键词");
+      toast("info", t("accounts.enterSearchKeyword"));
       return;
     }
     const target = accounts.find((a) => a.id === searchAccountId) || accounts.find((a) => a.status === "active") || accounts[0];
     if (!target) {
-      toast("info", "还没有登录任何网盘账号，先添加一个吧");
+      toast("info", t("accounts.noAccountForSearch"));
       return;
     }
     setSearching(true);
@@ -168,24 +174,24 @@ export function AccountsPage() {
     try {
       const files = await api.driveSearch(target.id, kw);
       setSearchResults(Array.isArray(files) ? files : []);
-      if (!files.length) toast("info", `在「${target.label}」中没有找到包含「${kw}」的文件`);
+      if (!files.length) toast("info", t("accounts.noSearchResult", { label: target.label, kw }));
     } catch (e) {
-      setSearchError(errorMessage(e, "搜索失败"));
+      setSearchError(errorMessage(e, t("accounts.searchFailed")));
     } finally {
       setSearching(false);
     }
-  }, [accounts, keyword, searchAccountId, toast]);
+  }, [accounts, keyword, searchAccountId, toast, t]);
 
   const downloadSearchResult = async (file: RemoteFile) => {
     const target = accounts.find((a) => a.id === searchAccountId) || accounts.find((a) => a.status === "active") || accounts[0];
     if (!target) return;
     try {
       const res = await api.driveDownload({ accountId: target.id, fileIds: [file.id] });
-      toast("success", `已为「${file.name}」创建下载任务`, "开始下载");
+      toast("success", t("accounts.downloadCreated", { name: file.name }), t("accounts.startDownload"));
       void res;
       navigate("downloads");
     } catch (e) {
-      toast("error", errorMessage(e, "创建下载任务失败"));
+      toast("error", errorMessage(e, t("accounts.createTaskFailed")));
     }
   };
 
@@ -200,7 +206,7 @@ export function AccountsPage() {
 
   const doExport = async () => {
     if (!passphrase.trim()) {
-      setBackupError("请设置备份加密密码（导入时需要输入同一个密码）");
+      setBackupError(t("accounts.errPassphraseRequired"));
       return;
     }
     setBackupBusy(true);
@@ -208,7 +214,7 @@ export function AccountsPage() {
     try {
       const res = await api.backupExport(passphrase);
       const data = res?.data || "";
-      if (!data) throw new Error("后端未返回备份数据");
+      if (!data) throw new Error(t("accounts.errNoBackupData"));
       // 触发下载 .json 文件
       const blob = new Blob([data], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -220,10 +226,10 @@ export function AccountsPage() {
       document.body.removeChild(a);
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
       const okCopy = await copyText(data);
-      toast("success", `加密备份已导出并下载为 .json 文件${okCopy ? "，同时已复制到剪贴板" : ""}`);
+      toast("success", okCopy ? t("accounts.exportOkCopied") : t("accounts.exportOk"));
       setBackupMode(null);
     } catch (e) {
-      setBackupError(errorMessage(e, "导出备份失败"));
+      setBackupError(errorMessage(e, t("accounts.exportFailed")));
     } finally {
       setBackupBusy(false);
     }
@@ -237,17 +243,17 @@ export function AccountsPage() {
       setImportFile(file.name);
       setBackupError("");
     } catch {
-      setBackupError("读取备份文件失败，请确认是 UTF-8 文本的 .json 文件");
+      setBackupError(t("accounts.errReadFile"));
     }
   };
 
   const doImport = async () => {
     if (!importData.trim()) {
-      setBackupError("请粘贴备份数据或选择一个备份 .json 文件");
+      setBackupError(t("accounts.errNoImportData"));
       return;
     }
     if (!passphrase.trim()) {
-      setBackupError("请输入导出时设置的备份密码");
+      setBackupError(t("accounts.errNoImportPass"));
       return;
     }
     setBackupBusy(true);
@@ -255,10 +261,10 @@ export function AccountsPage() {
     try {
       const res = await api.backupImport(importData.trim(), passphrase);
       await refreshAccounts();
-      toast("success", `已从加密备份导入 ${res.imported} 个账号`);
+      toast("success", t("accounts.importedToast", { count: res.imported }));
       setBackupMode(null);
     } catch (e) {
-      setBackupError(errorMessage(e, "导入失败：密码错误或备份数据已损坏"));
+      setBackupError(errorMessage(e, t("accounts.importFailed")));
     } finally {
       setBackupBusy(false);
     }
@@ -273,21 +279,21 @@ export function AccountsPage() {
         <div>
           <div className="eyebrow">
             <ShieldCheck size={12} />
-            账号中心
+            {t("nav.accounts")}
           </div>
-          <h1 className="page-title">我的网盘账号</h1>
+          <h1 className="page-title">{t("accounts.myAccounts")}</h1>
           <p className="page-sub">
-            已登录 {accounts.length} 个账号，其中 {totalActive} 个状态正常 · 凭证全部以 AES-256-GCM 加密保存在本机，可随时导出加密备份带走。
+            {t("accounts.summary", { total: accounts.length, active: totalActive })}
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openBackup("export")} title="导出加密备份（含账号凭证）">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openBackup("export")} title={t("accounts.exportBackupTitle")}>
             <Download size={13} />
-            导出备份
+            {t("accounts.exportBackup")}
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openBackup("import")} title="从加密备份导入账号">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openBackup("import")} title={t("accounts.importBackupTitle")}>
             <Upload size={13} />
-            导入备份
+            {t("accounts.importBackup")}
           </button>
           <motion.button
             type="button"
@@ -296,7 +302,7 @@ export function AccountsPage() {
             onClick={() => openAccountModal()}
           >
             <Plus size={16} />
-            添加网盘账号
+            {t("common.addNetdiskAccount")}
           </motion.button>
         </div>
       </div>
@@ -304,7 +310,7 @@ export function AccountsPage() {
       {!backendOnline && (
         <div className="offline-bar" style={{ marginBottom: 12 }}>
           <RefreshCw size={14} />
-          后端核心服务未连接，当前展示的是本地预览列表；真实账号将在连接恢复后自动显示。
+          {t("accounts.offlinePreview")}
         </div>
       )}
 
@@ -313,19 +319,19 @@ export function AccountsPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, fontWeight: 650, color: "var(--text-2)", flex: "none" }}>
             <Search size={15} style={{ color: "var(--accent-1)" }} />
-            全网盘搜索
+            {t("accounts.globalSearch")}
           </div>
           <select
             className="select sm"
             style={{ width: 170, flex: "none" }}
             value={searchAccountId}
             onChange={(e) => setSearchAccountId(e.target.value)}
-            title="选择要搜索的账号（留空使用第一个正常账号）"
+            title={t("accounts.searchAccountTitle")}
           >
-            <option value="">自动选择账号</option>
+            <option value="">{t("accounts.autoSelectAccount")}</option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.label}（{providers.find((p) => p.id === a.provider)?.shortName || a.provider}）
+                {a.label} · {providers.find((p) => p.id === a.provider)?.shortName || a.provider}
               </option>
             ))}
           </select>
@@ -333,7 +339,7 @@ export function AccountsPage() {
             <Search size={14} />
             <input
               className="input sm"
-              placeholder="输入文件名关键词，在当前账号网盘中搜索…"
+              placeholder={t("accounts.searchPlaceholder")}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void runSearch()}
@@ -346,7 +352,7 @@ export function AccountsPage() {
           </div>
           <motion.button type="button" className="btn btn-sm btn-primary" disabled={searching} whileTap={{ scale: 0.96 }} onClick={() => void runSearch()}>
             {searching ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}
-            {searching ? "搜索中…" : "搜索"}
+            {searching ? t("common.searching") : t("common.search")}
           </motion.button>
         </div>
         <AnimatePresence>
@@ -359,19 +365,19 @@ export function AccountsPage() {
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} style={{ overflow: "hidden" }}>
               <div style={{ marginTop: 10, borderTop: "1px solid var(--divider)", paddingTop: 8, maxHeight: 240, overflowY: "auto" }}>
                 <div style={{ fontSize: 11.5, color: "var(--text-3)", padding: "2px 4px 6px" }}>
-                  找到 {searchResults.length} 个结果
+                  {t("accounts.resultsFound", { count: searchResults.length })}
                 </div>
                 {searchResults.map((f) => (
                   <div key={f.id} className="recent-item" style={{ cursor: "default" }}>
                     <FileKindIcon file={f} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="truncate" style={{ fontSize: 13, fontWeight: 560 }}>{f.name}</div>
-                      <div className="text-xs text-3">{f.isDir ? "文件夹" : formatBytes(f.size)}</div>
+                      <div className="text-xs text-3">{f.isDir ? t("common.folder") : formatBytes(f.size)}</div>
                     </div>
                     {!f.isDir && (
                       <button type="button" className="btn btn-sm" onClick={() => void downloadSearchResult(f)}>
                         <Download size={13} />
-                        下载
+                        {t("common.download")}
                       </button>
                     )}
                   </div>
@@ -385,16 +391,16 @@ export function AccountsPage() {
       {/* 已登录账号 */}
       <div className="section-head" style={{ marginTop: 6 }}>
         <div className="section-title">
-          已登录账号
-          <span className="section-count">按登录时间倒序 · 双击备注可修改</span>
+          {t("accounts.loggedInList")}
+          <span className="section-count">{t("accounts.sortedHint")}</span>
         </div>
       </div>
       {filteredAccounts.length === 0 ? (
         <GlassCard>
           <EmptyState
             icon={<UserRoundCheck size={28} />}
-            title={accounts.length === 0 ? "还没有登录任何网盘账号" : "没有匹配的账号"}
-            desc={accounts.length === 0 ? "从下方平台卡片选择「连接」，或点击右上角「添加网盘账号」统一添加。" : "换个关键词试试。"}
+            title={accounts.length === 0 ? t("files.noLoginTitle") : t("accounts.noMatch")}
+            desc={accounts.length === 0 ? t("accounts.emptyDesc") : t("accounts.noMatchDesc")}
             action={undefined}
           />
         </GlassCard>
@@ -422,8 +428,8 @@ export function AccountsPage() {
       {/* 支持的一整排网盘 */}
       <div className="section-head">
         <div className="section-title">
-          支持的一整排网盘
-          <span className="section-count">共 {providers.length} 个平台 · 点击「连接」按引导登录</span>
+          {t("accounts.supportedProviders")}
+          <span className="section-count">{t("accounts.supportedSummary", { count: providers.length })}</span>
         </div>
       </div>
       <div className="provider-grid">
@@ -437,13 +443,13 @@ export function AccountsPage() {
         <div className="modal-head">
           <div style={{ fontSize: 16, fontWeight: 720, display: "flex", alignItems: "center", gap: 8 }}>
             <Pencil size={15} style={{ color: "var(--accent-1)" }} />
-            修改账号备注
+            {t("accounts.editLabelTitle")}
           </div>
           <ModalCloseButton onClick={() => !savingLabel && setEditing(null)} />
         </div>
         <div className="modal-body">
           <div className="field">
-            <label className="field-label" htmlFor="edit-label">备注名称</label>
+            <label className="field-label" htmlFor="edit-label">{t("accounts.labelField")}</label>
             <input
               id="edit-label"
               className="input"
@@ -451,17 +457,17 @@ export function AccountsPage() {
               value={editing?.value || ""}
               onChange={(e) => setEditing((ed) => (ed ? { ...ed, value: e.target.value } : ed))}
               onKeyDown={(e) => e.key === "Enter" && void saveLabel()}
-              placeholder="例如：我的 SVIP 主号"
+              placeholder={t("accounts.labelPlaceholder")}
               maxLength={40}
             />
-            <div className="field-hint">备注只影响界面显示，不会修改账号凭证。</div>
+            <div className="field-hint">{t("accounts.labelHint")}</div>
           </div>
         </div>
         <div className="modal-foot">
-          <button type="button" className="btn" disabled={savingLabel} onClick={() => setEditing(null)}>取消</button>
+          <button type="button" className="btn" disabled={savingLabel} onClick={() => setEditing(null)}>{t("common.cancel")}</button>
           <motion.button type="button" className="btn btn-primary" whileTap={{ scale: 0.96 }} disabled={savingLabel} onClick={() => void saveLabel()}>
             {savingLabel ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />}
-            保存备注
+            {t("accounts.saveLabel")}
           </motion.button>
         </div>
       </ModalShell>
@@ -471,7 +477,7 @@ export function AccountsPage() {
         <div className="modal-head">
           <div style={{ fontSize: 16, fontWeight: 720, display: "flex", alignItems: "center", gap: 8 }}>
             <Trash2 size={16} style={{ color: "#f87171" }} />
-            删除账号
+            {t("accounts.deleteTitle")}
           </div>
           <ModalCloseButton onClick={() => !deletingBusy && setDeleting(null)} />
         </div>
@@ -480,20 +486,21 @@ export function AccountsPage() {
             <div style={{ display: "flex", alignItems: "flex-start", gap: 11 }}>
               <ProviderIcon id={deleting.provider} size={40} />
               <div style={{ flex: 1, fontSize: 13.5, lineHeight: 1.65, color: "var(--text-2)" }}>
-                确定要删除账号 <b style={{ color: "var(--text-1)" }}>「{deleting.label}」</b>
-                {deleting.nickname ? `（${deleting.nickname}）` : ""} 吗？
+                <b style={{ color: "var(--text-1)" }}>
+                  {t("accounts.deleteConfirmQ", { label: deleting.label, nickname: deleting.nickname ? ` (${deleting.nickname})` : "" })}
+                </b>
                 <div style={{ fontSize: 12.5, color: "var(--text-3)", marginTop: 4 }}>
-                  删除后本机保存的加密凭证会一并清除，之后需要重新登录才能继续使用该网盘。网盘云端的文件不会受影响。
+                  {t("accounts.deleteWarn")}
                 </div>
               </div>
             </div>
           )}
         </div>
         <div className="modal-foot">
-          <button type="button" className="btn" disabled={deletingBusy} onClick={() => setDeleting(null)}>取消</button>
+          <button type="button" className="btn" disabled={deletingBusy} onClick={() => setDeleting(null)}>{t("common.cancel")}</button>
           <motion.button type="button" className="btn btn-danger" whileTap={{ scale: 0.96 }} disabled={deletingBusy} onClick={() => void confirmDelete()}>
             {deletingBusy ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
-            确认删除
+            {t("common.confirmDelete")}
           </motion.button>
         </div>
       </ModalShell>
@@ -503,7 +510,7 @@ export function AccountsPage() {
         <div className="modal-head">
           <div style={{ fontSize: 16, fontWeight: 720, display: "flex", alignItems: "center", gap: 8 }}>
             {backupMode === "export" ? <Download size={16} style={{ color: "var(--accent-1)" }} /> : <Upload size={16} style={{ color: "var(--accent-1)" }} />}
-            {backupMode === "export" ? "导出加密备份" : "从加密备份导入"}
+            {backupMode === "export" ? t("accounts.backupExportTitle") : t("accounts.backupImportTitle")}
           </div>
           <ModalCloseButton onClick={() => !backupBusy && setBackupMode(null)} />
         </div>
@@ -512,7 +519,7 @@ export function AccountsPage() {
             <div className="field">
               <label className="field-label" htmlFor="backup-pass">
                 <KeyRound size={13} />
-                备份加密密码
+                {t("accounts.passphraseLabel")}
               </label>
               <input
                 id="backup-pass"
@@ -520,7 +527,7 @@ export function AccountsPage() {
                 type="password"
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
-                placeholder={backupMode === "export" ? "设置一个只有你记得住的密码" : "输入导出时设置的密码"}
+                placeholder={backupMode === "export" ? t("accounts.passphraseExportPh") : t("accounts.passphraseImportPh")}
                 autoComplete="off"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && backupMode === "export") void doExport();
@@ -528,8 +535,8 @@ export function AccountsPage() {
               />
               <div className="field-hint">
                 {backupMode === "export"
-                  ? "所有账号 Cookie / Token 会与设置一起打包，并用该密码经 AES-256-GCM 加密。请妥善保管密码，忘记无法恢复。"
-                  : "只需粘贴或选择之前导出的 .json 备份文件，输入当时的密码即可恢复全部账号。"}
+                  ? t("accounts.passphraseExportHint")
+                  : t("accounts.passphraseImportHint")}
               </div>
             </div>
 
@@ -538,7 +545,7 @@ export function AccountsPage() {
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
                     <FileJson size={15} />
-                    选择备份文件 .json
+                    {t("accounts.pickBackupFile")}
                   </button>
                   {importFile && (
                     <span className="pill sm green">
@@ -558,7 +565,7 @@ export function AccountsPage() {
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label" htmlFor="backup-data">或直接粘贴备份内容</label>
+                  <label className="field-label" htmlFor="backup-data">{t("accounts.pasteBackupLabel")}</label>
                   <textarea
                     id="backup-data"
                     className="textarea mono"
@@ -575,7 +582,7 @@ export function AccountsPage() {
             {backupMode === "export" && (
               <div style={{ fontSize: 12.5, color: "var(--text-2)", display: "flex", gap: 8, alignItems: "flex-start", padding: "10px 12px", borderRadius: 12, background: "var(--glass-bg-soft)", border: "1px solid var(--glass-stroke)" }}>
                 <ShieldCheck size={15} style={{ color: "var(--accent-1)", flex: "none", marginTop: 2 }} />
-                <span>包含 {accounts.length} 个已登录账号。导出后会直接下载为 <span className="mono">plumedrive-backup-YYYY-MM-DD.json</span> 文件，并同步复制到剪贴板。</span>
+                <span>{t("accounts.exportIncludes", { count: accounts.length })}</span>
               </div>
             )}
 
@@ -583,7 +590,7 @@ export function AccountsPage() {
           </div>
         </div>
         <div className="modal-foot">
-          <button type="button" className="btn" disabled={backupBusy} onClick={() => setBackupMode(null)}>取消</button>
+          <button type="button" className="btn" disabled={backupBusy} onClick={() => setBackupMode(null)}>{t("common.cancel")}</button>
           <motion.button
             type="button"
             className="btn btn-primary"
@@ -592,7 +599,7 @@ export function AccountsPage() {
             onClick={() => void (backupMode === "export" ? doExport() : doImport())}
           >
             {backupBusy ? <LoaderCircle size={15} className="spin" /> : backupMode === "export" ? <Download size={15} /> : <Upload size={15} />}
-            {backupBusy ? (backupMode === "export" ? "正在加密导出…" : "正在解密导入…") : backupMode === "export" ? "加密并导出" : "解密并导入"}
+            {backupBusy ? (backupMode === "export" ? t("accounts.exporting") : t("accounts.importing")) : backupMode === "export" ? t("accounts.encryptExport") : t("accounts.decryptImport")}
           </motion.button>
         </div>
       </ModalShell>
@@ -622,6 +629,7 @@ function AccountCard({
   onEditLabel: () => void;
 }) {
   const ref = useMouseGlow<HTMLDivElement>();
+  const { t } = useI18n();
   const st = statusMeta(acc.status);
   return (
     <motion.div
@@ -634,14 +642,14 @@ function AccountCard({
       onDoubleClick={onEditLabel}
       className="glass mouse-glow account-card"
       style={{ ["--ac-glow" as string]: meta?.color || "#6366f1" }}
-      title="双击卡片可修改备注"
+      title={t("accounts.doubleClickCard")}
     >
       <div className="account-head">
         <ProviderIcon id={acc.provider} size={42} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="account-name-row">
             <span className="account-name">{acc.label}</span>
-            <button type="button" className="icon-btn sm" title="修改备注" onClick={onEditLabel} style={{ width: 20, height: 20 }}>
+            <button type="button" className="icon-btn sm" title={t("accounts.editLabel")} onClick={onEditLabel} style={{ width: 20, height: 20 }}>
               <Pencil size={11} />
             </button>
           </div>
@@ -651,7 +659,7 @@ function AccountCard({
             <span className="pill xs gray">{authLabel(acc.authMethod)}</span>
           </div>
         </div>
-        <span className={cn("pill sm", st.cls)} title={acc.statusMessage || st.label}>
+        <span className={cn("pill sm", st.cls)} title={localizedBackendText(acc.statusMessage) || st.label}>
           <span className={cn("dot", st.dot)} style={{ width: 6, height: 6 }} />
           {st.label}
         </span>
@@ -662,31 +670,31 @@ function AccountCard({
           {acc.maskedCredential || "••••••••"}
         </span>
         <span className="text-xs text-3" style={{ flex: "none" }} title={formatTime(acc.lastVerifiedAt)}>
-          校验 {timeAgo(acc.lastVerifiedAt)}
+          {t("accounts.verifiedAgo", { time: timeAgo(acc.lastVerifiedAt) })}
         </span>
       </div>
 
       {acc.statusMessage && acc.status !== "active" && (
         <div style={{ fontSize: 11.5, color: acc.status === "expired" ? "#f87171" : "var(--text-3)", lineHeight: 1.5, wordBreak: "break-word" }}>
-          {acc.statusMessage}
+          {localizedBackendText(acc.statusMessage)}
         </div>
       )}
 
       <div className="account-actions" style={{ flexWrap: "wrap" }}>
-        <button type="button" className="btn btn-sm btn-primary" onClick={onFiles} title="浏览该账号的网盘文件">
+        <button type="button" className="btn btn-sm btn-primary" onClick={onFiles} title={t("accounts.browseAccountFiles")}>
           <FolderOpen size={13} />
-          打开文件
+          {t("accounts.openFiles")}
         </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onVerify} disabled={verifying} title="验证登录状态是否仍然有效">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onVerify} disabled={verifying} title={t("accounts.verifyLoginState")}>
           {verifying ? <LoaderCircle size={13} className="spin" /> : <ShieldCheck size={13} />}
-          {verifying ? "验证中…" : "验证"}
+          {verifying ? t("common.verifying") : t("common.verify")}
         </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onRelogin} title="重新登录（更新凭证）">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onRelogin} title={t("accounts.reloginTitle")}>
           <RefreshCw size={13} />
-          重登
+          {t("common.relogin")}
         </button>
         <div style={{ flex: 1 }} />
-        <button type="button" className="icon-btn danger" onClick={onDelete} title="删除账号" aria-label="删除账号">
+        <button type="button" className="icon-btn danger" onClick={onDelete} title={t("accounts.deleteTitle")} aria-label={t("accounts.deleteTitle")}>
           <Trash2 size={15} />
         </button>
       </div>
@@ -696,6 +704,9 @@ function AccountCard({
 
 function ProviderDirectoryCard({ meta, count, index, onConnect }: { meta: ProviderMeta; count: number; index: number; onConnect: () => void }) {
   const ref = useMouseGlow<HTMLDivElement>();
+  const { t, locale } = useI18n();
+  const desc = localizedProviderDescription(meta.id, meta.description, locale);
+  const tipText = localizedProviderTips(meta, locale)[0] || desc;
   return (
     <motion.div
       ref={ref}
@@ -710,31 +721,31 @@ function ProviderDirectoryCard({ meta, count, index, onConnect }: { meta: Provid
         <ProviderIcon id={meta.id} size={38} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="provider-name truncate">{meta.name}</div>
-          <div className="provider-domain truncate">{meta.domain || "自定义地址"}</div>
+          <div className="provider-domain truncate">{meta.domain || t("accounts.customAddress")}</div>
         </div>
         {count > 0 && (
-          <span className="pill green xs" title={`已登录 ${count} 个账号`}>
+          <span className="pill green xs" title={t("accounts.loggedInCountTitle", { count })}>
             <span className="dot green" style={{ width: 5, height: 5 }} />
             {count}
           </span>
         )}
       </div>
       <div style={{ fontSize: 11.5, color: "var(--text-2)", lineHeight: 1.55, position: "relative", zIndex: 1, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-        {meta.description}
+        {desc}
       </div>
       <div className="provider-caps">
         {meta.authMethods.slice(0, 3).map((m) => (
           <span key={m} className="cap-tag">
-            {m === "cookie" ? "Cookie" : m === "qr" ? "扫码" : m === "token" ? "Token" : m === "password" ? "账密" : m === "oauth" ? "OAuth" : m}
+            {m === "cookie" ? "Cookie" : m === "qr" ? t("auth.qr") : m === "token" ? "Token" : m === "password" ? t("auth.password") : m === "oauth" ? "OAuth" : m}
           </span>
         ))}
-        {meta.capabilities.directLocalDownload && <span className="cap-tag">直链下载</span>}
-        {meta.capabilities.parseShare && <span className="cap-tag">解析分享</span>}
-        {meta.capabilities.saveShare && <span className="cap-tag">转存</span>}
+        {meta.capabilities.directLocalDownload && <span className="cap-tag">{t("accounts.capDirectDownload")}</span>}
+        {meta.capabilities.parseShare && <span className="cap-tag">{t("accounts.capParseShare")}</span>}
+        {meta.capabilities.saveShare && <span className="cap-tag">{t("accounts.capSaveShare")}</span>}
       </div>
       <div className="provider-foot" style={{ marginTop: "auto" }}>
-        <span style={{ fontSize: 10.5, color: "var(--text-3)", lineHeight: 1.45, flex: 1, display: "-webkit-box", WebkitLineClamp: 1, WebkitBoxOrient: "vertical", overflow: "hidden" }} title={meta.tips[0]}>
-          {meta.tips[0] || meta.description}
+        <span style={{ fontSize: 10.5, color: "var(--text-3)", lineHeight: 1.45, flex: 1, display: "-webkit-box", WebkitLineClamp: 1, WebkitBoxOrient: "vertical", overflow: "hidden" }} title={tipText}>
+          {tipText}
         </span>
         <motion.button
           type="button"
@@ -744,7 +755,7 @@ function ProviderDirectoryCard({ meta, count, index, onConnect }: { meta: Provid
           style={{ flex: "none" }}
         >
           {count === 0 ? <Plus size={13} /> : <Copy size={13} />}
-          {count === 0 ? "连接" : "再添加一个"}
+          {count === 0 ? t("common.connect") : t("accounts.addAnother")}
         </motion.button>
       </div>
     </motion.div>

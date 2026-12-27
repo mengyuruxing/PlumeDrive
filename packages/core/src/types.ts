@@ -277,6 +277,8 @@ export interface AppSettings {
   autoParseClipboard: boolean;
   /** 一键更新下载源偏好：'auto'（自动测速选镜像，默认） | 'official'（仅 GitHub 官方直连） | 自定义 HTTPS 镜像前缀 */
   updateMirror?: string;
+  /** 界面语言（zh-CN / zh-TW / en / ja / ko / es / fr / de / ru / pt-BR）；未设置时前端跟随浏览器/系统语言 */
+  language?: string;
 }
 
 export interface McpToolInfo {
@@ -347,13 +349,17 @@ export interface DesktopBridge {
     label?: string;
     apiBase: string;
     sessionToken: string;
+    locale?: string;
   }): Promise<{ ok: boolean; account?: AccountInfo; message?: string; cookiePreview?: string }>;
   /** 仅抓取 Cookie 字符串（供 OpenList 导入等自定义场景），不直接建账号 */
   captureCookiesOnly(input: {
     url: string;
     cookieDomains: string[];
     cookieSuccessKeys: string[];
+    locale?: string;
   }): Promise<{ ok: boolean; cookie?: string; message?: string }>;
   setTrafficLightVisibility?(visible: boolean): Promise<void>;
   setTitleBarOverlay?(opts: { color: string; symbolColor: string }): Promise<void>;
+  /** 同步界面语言到桌面壳（托盘菜单、系统对话框、登录子窗口）并持久化 */
+  setLanguage?(locale: string): void;
 }

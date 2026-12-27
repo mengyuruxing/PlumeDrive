@@ -7,6 +7,8 @@ import type { MonitorRule } from "../../../core/src/types";
 import { api, errorMessage } from "../api";
 import { useApp } from "../store";
 import { cn, formatTime, timeAgo } from "../utils";
+import { useI18n } from "../i18n/context";
+import { localizedBackendText } from "../i18n/backendText";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, GlassCard, ModalCloseButton, ModalShell, ProgressBar, Segmented, SPRING_SOFT } from "../components/ui";
 
@@ -20,6 +22,7 @@ export function TransfersPage() {
   const {
     accounts, transfers, providers, monitors, navParams, refreshTransfers, refreshMonitors, toast, providerMeta,
   } = useApp();
+  const { t } = useI18n();
   const [tab, setTab] = useState<"batch" | "records" | "monitors">("batch");
   useEffect(() => {
     if (navParams.tab === "monitors" || navParams.tab === "records" || navParams.tab === "batch") {
@@ -45,8 +48,8 @@ export function TransfersPage() {
   }, [tab, refreshMonitors, refreshTransfers]);
 
   const runBatch = async () => {
-    if (!text.trim()) { toast("warning", "请先粘贴分享链接"); return; }
-    if (!targetAccountId) { toast("warning", "请选择接收转存的网盘账号（需已登录且支持转存）"); return; }
+    if (!text.trim()) { toast("warning", t("tr.pasteLinksFirst")); return; }
+    if (!targetAccountId) { toast("warning", t("tr.selectTargetFirst")); return; }
     setRunning(true);
     setDoneCount(0);
     let detected: Array<{ url: string }> = [];
@@ -62,19 +65,19 @@ export function TransfersPage() {
 
     let okCount = 0;
     for (let i = 0; i < initial.length; i++) {
-      setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "running", message: "解析分享…" } : l));
+      setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "running", message: t("tr.parsingShare") } : l));
       try {
         const parsed = await api.parseShare({ text: initial[i].url });
-        setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, message: "正在转存…" } : l));
+        setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, message: t("tr.savingNow") } : l));
         const res = await api.shareSave({
           parseId: parsed.id,
           fileIds: ["*"],
           targetAccountId,
           targetDir: targetDir.trim() || "0",
         });
-        if (!res.ok) throw new Error(res.message || "转存未成功");
+        if (!res.ok) throw new Error((res.message ? localizedBackendText(res.message) : "") || t("tr.saveNotSuccess"));
         okCount++;
-        setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "ok", message: res.message || "转存成功" } : l));
+        setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "ok", message: (res.message ? localizedBackendText(res.message) : "") || t("tr.saveSuccess") } : l));
       } catch (e) {
         setLines((prev) => prev.map((l, idx) => idx === i ? { ...l, status: "fail", message: errorMessage(e) } : l));
       }
@@ -83,7 +86,7 @@ export function TransfersPage() {
     }
     setRunning(false);
     void refreshTransfers();
-    toast(okCount === initial.length ? "success" : "warning", `批量转存完成：成功 ${okCount} / ${initial.length} 条`);
+    toast(okCount === initial.length ? "success" : "warning", t("tr.batchDoneToast", { ok: okCount, total: initial.length }));
   };
 
   // 监控弹窗
@@ -93,7 +96,7 @@ export function TransfersPage() {
 
   const createMonitor = async () => {
     if (!mForm.name.trim() || !mForm.url.trim() || !mForm.targetAccountId) {
-      toast("warning", "请填写监控名称、分享链接和目标网盘账号");
+      toast("warning", t("tr.fillMonitorFields"));
       return;
     }
     const rule: MonitorRule = {
@@ -113,7 +116,7 @@ export function TransfersPage() {
       setMonitorOpen(false);
       setMForm({ name: "", url: "", pwd: "", targetAccountId: "", targetDir: "0", intervalMinutes: 60 });
       await refreshMonitors();
-      toast("success", "链接监控规则已创建");
+      toast("success", t("tr.monitorCreated"));
     } catch (e) {
       toast("error", errorMessage(e));
     }
@@ -124,17 +127,17 @@ export function TransfersPage() {
       <div className="page-head flex items-center justify-between wrap gap-3">
         <div>
           <div className="eyebrow">TRANSFER AUTOMATION</div>
-          <h1 className="page-title">批量转存与自动化任务</h1>
-          <p className="page-sub">一次粘贴几百条分享链接批量转存到你的网盘，或定时监控分享更新自动入库</p>
+          <h1 className="page-title">{t("tr.title")}</h1>
+          <p className="page-sub">{t("tr.subtitle")}</p>
         </div>
         <Segmented
           value={tab}
           onChange={setTab}
           layoutId="tr-tab"
           options={[
-            { value: "batch", label: "批量转存", icon: <Zap size={14} /> },
-            { value: "records", label: `转存记录 (${transfers.length})` },
-            { value: "monitors", label: `链接监控 (${monitors.length})` },
+            { value: "batch", label: t("tr.batchSave"), icon: <Zap size={14} /> },
+            { value: "records", label: t("tr.recordsCount", { count: transfers.length }) },
+            { value: "monitors", label: t("tr.monitorsCount", { count: monitors.length }) },
           ]}
         />
       </div>
@@ -142,50 +145,50 @@ export function TransfersPage() {
       {tab === "batch" && (
         <div className="grid gap-4" style={{ gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)" }}>
           <GlassCard className="p-5" sheen>
-            <div className="settings-title">粘贴分享链接（支持混排文案）</div>
-            <p className="settings-desc">每行一条链接，或直接粘贴带「提取码」的多段分享文案，系统会自动识别其中的 URL。</p>
+            <div className="settings-title">{t("tr.pasteTitle")}</div>
+            <p className="settings-desc">{t("tr.pasteDesc")}</p>
             <textarea
               className="textarea mt-3"
               rows={9}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder={"https://pan.quark.cn/s/xxxx\nhttps://www.123pan.com/s/yyyy 提取码：abcd\n..."}
+              placeholder={"https://pan.quark.cn/s/xxxx\nhttps://www.123pan.com/s/yyyy\nhttps://www.alipan.com/s/zzzz"}
             />
             <div className="grid grid-cols-2 gap-3 mt-3">
               <div className="field">
-                <label className="field-label">转存目标账号</label>
+                <label className="field-label">{t("tr.targetAccount")}</label>
                 <select className="select" value={targetAccountId} onChange={(e) => setTargetAccountId(e.target.value)}>
-                  {saveAccounts.length === 0 && <option value="">暂无支持转存的已登录账号</option>}
+                  {saveAccounts.length === 0 && <option value="">{t("tr.noSaveAccounts")}</option>}
                   {saveAccounts.map((a) => (
                     <option key={a.id} value={a.id}>{providerMeta(a.provider).shortName} · {a.label}</option>
                   ))}
                 </select>
-                {saveAccounts.length === 0 && <div className="field-hint">需先在「账号中心」登录夸克、123、115 或百度账号</div>}
+                {saveAccounts.length === 0 && <div className="field-hint">{t("tr.saveAccountHint")}</div>}
               </div>
               <div className="field">
-                <label className="field-label">目标目录（目录 ID 或路径）</label>
-                <input className="input" value={targetDir} onChange={(e) => setTargetDir(e.target.value)} placeholder="0 或 /" />
-                <div className="field-hint">夸克/123 根目录为 0；百度填路径如 /</div>
+                <label className="field-label">{t("tr.targetDirLabel")}</label>
+                <input className="input" value={targetDir} onChange={(e) => setTargetDir(e.target.value)} placeholder="0" />
+                <div className="field-hint">{t("tr.targetDirHint")}</div>
               </div>
             </div>
             <div className="flex items-center justify-between mt-4">
-              <div className="text-xs text-3">{running ? `正在执行 ${doneCount} / ${lines.length}` : `共 ${doneCount} 条已处理`}</div>
+              <div className="text-xs text-3">{running ? t("tr.runningProgress", { done: doneCount, total: lines.length }) : t("tr.processedCount", { count: doneCount })}</div>
               <button className="btn btn-primary" onClick={() => void runBatch()} disabled={running}>
                 {running ? <RefreshCw size={15} className="spin" /> : <Layers size={15} />}
-                {running ? "批量转存执行中…" : "开始批量转存"}
+                {running ? t("tr.batchRunning") : t("tr.startBatch")}
               </button>
             </div>
           </GlassCard>
 
           <GlassCard className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <div className="settings-title">执行明细</div>
+              <div className="settings-title">{t("tr.details")}</div>
               {lines.length > 0 && <span className="section-count">{doneCount}/{lines.length}</span>}
             </div>
             {lines.length > 0 && <ProgressBar value={lines.length ? (doneCount / lines.length) * 100 : 0} className="mb-3" />}
             <div style={{ maxHeight: 380, overflowY: "auto" }} className="flex" >
               {lines.length === 0 ? (
-                <EmptyState compact icon={<Link2 size={24} />} title="等待开始" desc="开始后将逐条显示解析与转存进度" />
+                <EmptyState compact icon={<Link2 size={24} />} title={t("tr.waitingStart")} desc={t("tr.waitingStartDesc")} />
               ) : (
                 <div className="flex grow" style={{ flexDirection: "column", gap: 8 }}>
                   {lines.map((l, i) => (
@@ -209,21 +212,21 @@ export function TransfersPage() {
       {tab === "records" && (
         <GlassCard className="p-5">
           <div className="section-head mb-3">
-            <div className="section-title">最近转存任务</div>
-            <button className="icon-btn" onClick={() => void refreshTransfers()} title="刷新"><RefreshCw size={15} /></button>
+            <div className="section-title">{t("tr.recentTransferTasks")}</div>
+            <button className="icon-btn" onClick={() => void refreshTransfers()} title={t("common.refresh")}><RefreshCw size={15} /></button>
           </div>
           {transfers.length === 0 ? (
-            <EmptyState icon={<Layers size={26} />} title="暂无转存记录" desc="从极速解析里点击「转存到我的网盘」或运行批量转存后会出现在这里" />
+            <EmptyState icon={<Layers size={26} />} title={t("tr.noTransferRecords")} desc={t("tr.noTransferRecordsDesc")} />
           ) : (
             <div className="flex" style={{ flexDirection: "column", gap: 10 }}>
-              {transfers.map((t) => (
-                <div key={t.id} className="glass-soft p-3" style={{ borderRadius: 14 }}>
+              {transfers.map((task) => (
+                <div key={task.id} className="glass-soft p-3" style={{ borderRadius: 14 }}>
                   <div className="flex items-center justify-between">
-                    <div className="fw-600 text-sm">{t.title}</div>
-                    <span className={cn("pill sm", t.status === "completed" ? "green" : t.status === "failed" ? "red" : "blue")}>{t.status}</span>
+                    <div className="fw-600 text-sm">{task.title}</div>
+                    <span className={cn("pill sm", task.status === "completed" ? "green" : task.status === "failed" ? "red" : "blue")}>{task.status === "completed" ? t("status.completed") : task.status === "failed" ? t("status.failed") : t("status.running")}</span>
                   </div>
-                  <ProgressBar value={t.progress} className="mt-2" tone={t.status === "failed" ? "red" : t.status === "completed" ? "green" : "accent"} />
-                  <div className="text-xs text-2 mt-2 flex justify-between"><span>{t.detail || t.error}</span><span>{timeAgo(t.createdAt)}</span></div>
+                  <ProgressBar value={task.progress} className="mt-2" tone={task.status === "failed" ? "red" : task.status === "completed" ? "green" : "accent"} />
+                  <div className="text-xs text-2 mt-2 flex justify-between"><span>{localizedBackendText(task.detail || task.error)}</span><span>{timeAgo(task.createdAt)}</span></div>
                 </div>
               ))}
             </div>
@@ -235,18 +238,18 @@ export function TransfersPage() {
         <GlassCard className="p-5">
           <div className="section-head mb-3">
             <div>
-              <div className="section-title">分享链接监控</div>
-              <div className="text-xs text-3 mt-1">按设定间隔自动检测分享目录是否有新文件，发现更新自动转存到指定目录</div>
+              <div className="section-title">{t("tr.monitorTitle")}</div>
+              <div className="text-xs text-3 mt-1">{t("tr.monitorDesc")}</div>
             </div>
             <button className="btn btn-primary btn-sm" onClick={() => { if (!mForm.targetAccountId && saveAccounts[0]) setMForm((f) => ({ ...f, targetAccountId: saveAccounts[0].id })); setMonitorOpen(true); }}>
-              <Plus size={14} /> 新建监控
+              <Plus size={14} /> {t("tr.newMonitor")}
             </button>
           </div>
           {monitors.length === 0 ? (
-            <EmptyState compact icon={<Clock size={26} />} title="还没有监控规则" desc="适合追更博主分享、字幕组更新目录" />
+            <EmptyState compact icon={<Clock size={26} />} title={t("tr.noMonitors")} desc={t("tr.noMonitorsDesc")} />
           ) : (
             <table className="data-table">
-              <thead><tr><th>名称</th><th>间隔</th><th>上次状态</th><th>启用</th><th>操作</th></tr></thead>
+              <thead><tr><th>{t("common.name")}</th><th>{t("tr.interval")}</th><th>{t("tr.lastStatus")}</th><th>{t("common.status")}</th><th>{t("common.actions")}</th></tr></thead>
               <tbody>
                 {monitors.map((m) => (
                   <tr key={m.id}>
@@ -254,20 +257,20 @@ export function TransfersPage() {
                       <div className="fw-600">{m.name}</div>
                       <div className="text-xs text-3 truncate mono" style={{ maxWidth: 280 }}>{m.url}</div>
                     </td>
-                    <td className="num">每 {m.intervalMinutes} 分钟</td>
-                    <td className="text-xs text-2" style={{ maxWidth: 240 }}>{m.lastStatus || "尚未运行"}</td>
+                    <td className="num">{t("tr.everyMinutes", { count: m.intervalMinutes })}</td>
+                    <td className="text-xs text-2" style={{ maxWidth: 240 }}>{localizedBackendText(m.lastStatus) || t("tr.notRunYet")}</td>
                     <td>
                       <button className={cn("btn btn-sm", m.enabled ? "btn-primary" : "btn-ghost")} onClick={() => void api.saveMonitor({ ...m, enabled: !m.enabled }).then(() => refreshMonitors())}>
-                        {m.enabled ? "已启用" : "已停用"}
+                        {m.enabled ? t("common.enabled") : t("common.disabled")}
                       </button>
                     </td>
                     <td>
                       <div className="flex items-center gap-1">
-                        <button className="icon-btn" title="立即运行一次" onClick={async () => {
+                        <button className="icon-btn" title={t("tr.runNowOnce")} onClick={async () => {
                           setMBusyId(m.id);
                           try { await api.runMonitor(m.id); await refreshMonitors(); void refreshTransfers(); } catch (e) { toast("error", errorMessage(e)); } finally { setMBusyId(""); }
                         }}><Play size={14} className={mBusyId === m.id ? "spin" : ""} /></button>
-                        <button className="icon-btn" title="删除" onClick={() => void api.deleteMonitor(m.id).then(() => refreshMonitors())}><Trash2 size={14} /></button>
+                        <button className="icon-btn" title={t("common.delete")} onClick={() => void api.deleteMonitor(m.id).then(() => refreshMonitors())}><Trash2 size={14} /></button>
                       </div>
                     </td>
                   </tr>
@@ -280,30 +283,30 @@ export function TransfersPage() {
 
       <ModalShell open={monitorOpen} onClose={() => setMonitorOpen(false)}>
         <div className="modal-head flex items-center justify-between">
-          <div className="fw-700">新建链接监控规则</div>
+          <div className="fw-700">{t("tr.newMonitorRule")}</div>
           <ModalCloseButton onClick={() => setMonitorOpen(false)} />
         </div>
         <div className="modal-body flex" style={{ flexDirection: "column", gap: 12, width: 460, maxWidth: "88vw" }}>
-          <div className="field"><label className="field-label">规则名称</label><input className="input" value={mForm.name} onChange={(e) => setMForm({ ...mForm, name: e.target.value })} placeholder="例如：每日剧集更新" /></div>
-          <div className="field"><label className="field-label">分享链接 URL</label><input className="input" value={mForm.url} onChange={(e) => setMForm({ ...mForm, url: e.target.value })} placeholder="https://..." /></div>
+          <div className="field"><label className="field-label">{t("tr.ruleName")}</label><input className="input" value={mForm.name} onChange={(e) => setMForm({ ...mForm, name: e.target.value })} placeholder={t("tr.ruleNamePlaceholder")} /></div>
+          <div className="field"><label className="field-label">{t("tr.shareUrl")}</label><input className="input" value={mForm.url} onChange={(e) => setMForm({ ...mForm, url: e.target.value })} placeholder="https://..." /></div>
           <div className="grid grid-cols-2 gap-3">
-            <div className="field"><label className="field-label">提取码（可选）</label><input className="input" value={mForm.pwd} onChange={(e) => setMForm({ ...mForm, pwd: e.target.value })} /></div>
-            <div className="field"><label className="field-label">检查间隔（分钟）</label><input type="number" min={5} className="input" value={mForm.intervalMinutes} onChange={(e) => setMForm({ ...mForm, intervalMinutes: Number(e.target.value) })} /></div>
+            <div className="field"><label className="field-label">{t("tr.pwdOptional")}</label><input className="input" value={mForm.pwd} onChange={(e) => setMForm({ ...mForm, pwd: e.target.value })} /></div>
+            <div className="field"><label className="field-label">{t("tr.intervalMinutes")}</label><input type="number" min={5} className="input" value={mForm.intervalMinutes} onChange={(e) => setMForm({ ...mForm, intervalMinutes: Number(e.target.value) })} /></div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="field">
-              <label className="field-label">转存到账号</label>
+              <label className="field-label">{t("tr.saveToAccount")}</label>
               <select className="select" value={mForm.targetAccountId} onChange={(e) => setMForm({ ...mForm, targetAccountId: e.target.value })}>
-                <option value="">请选择</option>
+                <option value="">{t("tr.pleaseSelect")}</option>
                 {saveAccounts.map((a) => <option key={a.id} value={a.id}>{providerMeta(a.provider).shortName} · {a.label}</option>)}
               </select>
             </div>
-            <div className="field"><label className="field-label">目标目录</label><input className="input" value={mForm.targetDir} onChange={(e) => setMForm({ ...mForm, targetDir: e.target.value })} /></div>
+            <div className="field"><label className="field-label">{t("tr.targetDir")}</label><input className="input" value={mForm.targetDir} onChange={(e) => setMForm({ ...mForm, targetDir: e.target.value })} /></div>
           </div>
         </div>
         <div className="modal-foot flex justify-between" style={{ justifyContent: "flex-end", gap: 8 }}>
-          <button className="btn btn-ghost" onClick={() => setMonitorOpen(false)}>取消</button>
-          <button className="btn btn-primary" onClick={() => void createMonitor()}>创建监控</button>
+          <button className="btn btn-ghost" onClick={() => setMonitorOpen(false)}>{t("common.cancel")}</button>
+          <button className="btn btn-primary" onClick={() => void createMonitor()}>{t("tr.createMonitor")}</button>
         </div>
       </ModalShell>
     </div>

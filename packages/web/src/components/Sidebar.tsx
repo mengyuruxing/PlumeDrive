@@ -23,27 +23,30 @@ import {
 import { useApp, type PageId } from "../store";
 import { cn, copyText, getDesktop } from "../utils";
 import { formatVersionPill } from "../version-label";
+import { useI18n } from "../i18n/context";
+import type { MessageKey } from "../i18n/core";
 import { BrandLogo } from "./BrandLogo";
 
 interface NavDef {
   id: PageId;
-  label: string;
+  labelKey: MessageKey;
   icon: React.ReactNode;
-  group: string;
+  groupKey: MessageKey;
 }
 
 const NAV: NavDef[] = [
-  { id: "dashboard", label: "概览", icon: <Home size={16.5} />, group: "主工作台" },
-  { id: "parse", label: "极速解析", icon: <Sparkles size={16.5} />, group: "主工作台" },
-  { id: "files", label: "网盘文件", icon: <FolderOpen size={16.5} />, group: "主工作台" },
-  { id: "accounts", label: "账号中心", icon: <Users size={16.5} />, group: "网盘管理" },
-  { id: "transfers", label: "批量转存与任务", icon: <Layers size={16.5} />, group: "网盘管理" },
-  { id: "downloads", label: "下载管理", icon: <Download size={16.5} />, group: "网盘管理" },
-  { id: "mcp", label: "AI · MCP 接入", icon: <Bot size={16.5} />, group: "智能与扩展" },
-  { id: "tools", label: "扩展与设置", icon: <Settings2 size={16.5} />, group: "智能与扩展" },
+  { id: "dashboard", labelKey: "nav.dashboard", icon: <Home size={16.5} />, groupKey: "nav.groupWorkspace" },
+  { id: "parse", labelKey: "nav.parse", icon: <Sparkles size={16.5} />, groupKey: "nav.groupWorkspace" },
+  { id: "files", labelKey: "nav.files", icon: <FolderOpen size={16.5} />, groupKey: "nav.groupWorkspace" },
+  { id: "accounts", labelKey: "nav.accounts", icon: <Users size={16.5} />, groupKey: "nav.groupManage" },
+  { id: "transfers", labelKey: "nav.transfers", icon: <Layers size={16.5} />, groupKey: "nav.groupManage" },
+  { id: "downloads", labelKey: "nav.downloads", icon: <Download size={16.5} />, groupKey: "nav.groupManage" },
+  { id: "mcp", labelKey: "nav.mcp", icon: <Bot size={16.5} />, groupKey: "nav.groupAi" },
+  { id: "tools", labelKey: "nav.tools", icon: <Settings2 size={16.5} />, groupKey: "nav.groupAi" },
 ];
 
 export function Sidebar() {
+  const { t } = useI18n();
   const {
     page,
     navigate,
@@ -72,19 +75,19 @@ export function Sidebar() {
       const picked = await desk.pickDirectory(dirDraft || settings.downloadDir);
       if (picked) setDirDraft(picked);
     } else {
-      toast("info", "浏览器模式不支持系统选目录，请直接输入本机路径");
+      toast("info", t("app.browserPreviewHint"));
     }
   };
 
   const confirmEditDir = async () => {
     const target = dirDraft.trim();
     if (!target) {
-      toast("warning", "下载目录不能为空");
+      toast("warning", t("common.downloadDirEmpty"));
       return;
     }
     setSavingDir(true);
     try {
-      const saved = await saveSettings({ downloadDir: target }, { toast: "默认下载位置已更新" });
+      const saved = await saveSettings({ downloadDir: target }, { toast: t("common.downloadDirUpdated") });
       if (saved) setEditingDir(false);
     } finally {
       setSavingDir(false);
@@ -99,18 +102,18 @@ export function Sidebar() {
     ? downloading.reduce((s, t) => s + (t.totalBytes > 0 ? Math.min(1, t.receivedBytes / t.totalBytes) : 0), 0) / dlCount
     : 0;
 
-  const groups: Array<{ name: string; items: NavDef[] }> = [];
+  const groups: Array<{ key: string; name: string; items: NavDef[] }> = [];
   for (const n of NAV) {
-    let g = groups.find((x) => x.name === n.group);
+    let g = groups.find((x) => x.key === n.groupKey);
     if (!g) {
-      g = { name: n.group, items: [] };
+      g = { key: n.groupKey, name: t(n.groupKey), items: [] };
       groups.push(g);
     }
     g.items.push(n);
   }
 
   const openDownloadDir = async () => {
-    const dir = settings.downloadDir || "下载目录";
+    const dir = settings.downloadDir || t("common.defaultDir");
     const desk = getDesktop();
     if (desk) {
       try {
@@ -121,11 +124,11 @@ export function Sidebar() {
       }
     }
     const ok = await copyText(dir);
-    toast("info", ok ? `已复制默认下载路径：${dir}` : `默认下载路径：${dir}`);
+    toast("info", ok ? t("app.copiedDownloadPath", { dir }) : t("app.downloadPathLabel", { dir }));
   };
 
   return (
-    <aside className="sidebar glass" aria-label="主导航">
+    <aside className="sidebar glass" aria-label={t("nav.ariaLabel")}>
       {/* 品牌区 */}
       <div className="sidebar-brand">
         <div className="brand-logo-wrap">
@@ -136,17 +139,18 @@ export function Sidebar() {
             <span className="sidebar-brand-title">PlumeDrive</span>
             <span className="version-pill">{formatVersionPill(version)}</span>
           </div>
-          <div className="sidebar-brand-sub">云羽 · 多网盘工作台</div>
+          <div className="sidebar-brand-sub">{t("brand.subtitle")}</div>
         </div>
       </div>
 
       {/* 导航 */}
       <nav className="nav-scroll">
         {groups.map((g) => (
-          <div key={g.name}>
+          <div key={g.key}>
             <div className="nav-group-label">{g.name}</div>
             {g.items.map((item) => {
               const active = page === item.id;
+              const label = t(item.labelKey);
               return (
                 <button
                   key={item.id}
@@ -154,7 +158,7 @@ export function Sidebar() {
                   className={cn("nav-item", active && "active")}
                   onClick={() => navigate(item.id)}
                   aria-current={active ? "page" : undefined}
-                  title={item.label}
+                  title={label}
                 >
                   {active && (
                     <motion.span
@@ -164,10 +168,10 @@ export function Sidebar() {
                     />
                   )}
                   <span className="nav-icon">{item.icon}</span>
-                  <span className="nav-item-label">{item.label}</span>
+                  <span className="nav-item-label">{label}</span>
 
                   {item.id === "accounts" && (
-                    <span className={cn("nav-badge", activeCount > 0 && "live")} title="已登录账号数">
+                    <span className={cn("nav-badge", activeCount > 0 && "live")} title={t("nav.activeAccounts")}>
                       {activeCount}/{accounts.length || 0}
                     </span>
                   )}
@@ -195,24 +199,24 @@ export function Sidebar() {
           <div className="sidebar-foot-title" style={{ justifyContent: "space-between" }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
               <FolderOpen size={12} />
-              默认下载位置
+              {t("common.defaultDownloadLocation")}
             </span>
             {!editingDir && (
               <button
                 type="button"
                 className="link-btn sidebar-dir-edit-btn"
                 onClick={startEditDir}
-                title="修改默认下载目录"
+                title={t("app.editDefaultDirTitle")}
               >
                 <Pencil size={11} />
-                修改
+                {t("common.modify")}
               </button>
             )}
           </div>
           {!editingDir && (
             <div className="sidebar-foot-path" title={settings.downloadDir} style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 4 }}>
               <span className="truncate" style={{ flex: 1, direction: "ltr" }}>
-                {settings.downloadDir || "未设置"}
+                {settings.downloadDir || t("common.notSet")}
               </span>
             </div>
           )}
@@ -229,19 +233,19 @@ export function Sidebar() {
                 if (e.key === "Enter") { e.preventDefault(); void confirmEditDir(); }
                 else if (e.key === "Escape") setEditingDir(false);
               }}
-              placeholder="例如 D:\Downloads"
+              placeholder={t("app.dirExample")}
               spellCheck={false}
             />
             <div className="sidebar-dir-editor-btns">
               {getDesktop()?.pickDirectory && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void browseDir()} title="打开系统文件夹选择器">
-                  <FolderSearch size={12} /> 浏览
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void browseDir()} title={t("app.openFolderPicker")}>
+                  <FolderSearch size={12} /> {t("common.browse")}
                 </button>
               )}
               <button type="button" className="btn btn-primary btn-sm" disabled={savingDir} onClick={() => void confirmEditDir()}>
-                <Check size={12} /> {savingDir ? "保存中" : "保存"}
+                <Check size={12} /> {savingDir ? t("common.saving") : t("common.save")}
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingDir(false)} title="取消">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingDir(false)} title={t("common.cancel")}>
                 <X size={12} />
               </button>
             </div>
@@ -254,27 +258,27 @@ export function Sidebar() {
                 className="link-btn"
                 style={{ fontSize: 11.5, whiteSpace: "nowrap" }}
                 onClick={() => void openDownloadDir()}
-                title="在资源管理器中打开下载目录"
+                title={t("app.openExplorerTitle")}
               >
                 <FolderOpen size={12} />
-                打开文件夹
+                {t("common.openFolder")}
               </button>
             )}
             <button
               type="button"
               className="link-btn"
               style={{ fontSize: 11.5, whiteSpace: "nowrap", marginLeft: getDesktop() ? "auto" : undefined }}
-              onClick={() => void copyText(settings.downloadDir).then(() => toast("success", "下载目录路径已复制"))}
-              title="复制默认下载目录完整路径"
+              onClick={() => void copyText(settings.downloadDir).then(() => toast("success", t("app.downloadPathCopied")))}
+              title={t("app.copyPathTitle")}
             >
-              复制路径
+              {t("common.copy")}
             </button>
           </div>
         )}
         {!backendOnline && (
           <div style={{ fontSize: 10.5, color: "var(--text-3)", display: "flex", alignItems: "center", gap: 5 }}>
             <Cloud size={11} />
-            后端未连接 · 本地预览
+            {t("app.backendOfflinePreview")}
           </div>
         )}
       </div>
