@@ -19,7 +19,7 @@
     "dist": "node scripts/build-portable.mjs"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "pe-library": "0.4.1",
     "resedit": "1.7.2",
     "tsx": "latest",
