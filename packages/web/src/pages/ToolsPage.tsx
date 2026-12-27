@@ -184,7 +184,7 @@ export function ToolsPage() {
             <BrandLogo size={44} glow />
             <div>
               <div className="fw-700 text-base">PlumeDrive 云羽网盘</div>
-              <div className="text-xs text-3">版本 {overview?.version || "0.2.2"} · AGPL-3.0-or-later 开源</div>
+              <div className="text-xs text-3">版本 {overview?.version || "0.3.0"} · AGPL-3.0-or-later 开源</div>
             </div>
           </div>
           <div className="kv-grid mt-4 text-xs">
@@ -237,7 +237,7 @@ function UpdateCard() {
   const [customMirror, setCustomMirror] = useState("");
   const [savingMirror, setSavingMirror] = useState(false);
 
-  const currentVersion = info?.currentVersion || overview?.version || "0.2.2";
+  const currentVersion = info?.currentVersion || overview?.version || "0.3.0";
   const view = live || info;
   const savedMirror = settings.updateMirror || "auto";
 
