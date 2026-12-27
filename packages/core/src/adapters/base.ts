@@ -14,6 +14,8 @@ export interface AdapterContext {
   http: HttpClient;
   /** 当前选中的账号；公共分享解析时部分 provider 可无账号（Cookie 非必需），否则需抛错提示登录 */
   account?: StoredAccount;
+  /** 是否允许访问本机/内网地址（目前仅通用直链适配器使用；默认 false） */
+  allowPrivateNetwork?: boolean;
 }
 
 export class AdapterError extends Error {
@@ -60,6 +62,8 @@ export interface NetdiskAdapter {
     title: string;
     owner?: string;
     files: RemoteFile[];
+    /** 非致命提示（例如分页达到上限、列表可能被截断） */
+    warnings?: string[];
   }>;
 
   /** 列出分享内某个子文件夹（folderId 为空或为根标记时列根目录，与 parseShare 返回一致） */

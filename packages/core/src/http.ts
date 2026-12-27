@@ -16,6 +16,10 @@ export interface HttpRequestOptions {
   proxy?: string;
   /** 429/503/网络抖动最大自动重试次数（默认 2，设 0 可关闭重试） */
   maxRetries?: number;
+  /** 重定向策略：默认 follow；需要逐跳校验目标地址时传 manual 并自行处理 3xx */
+  redirect?: "follow" | "manual";
+  /** 配合 responseType=arraybuffer 使用：最多读取这么多字节后主动取消响应体，避免整包读入内存 */
+  maxBytes?: number;
 }
 
 export interface HttpClientOptions {
@@ -41,6 +45,57 @@ export interface HttpResponse<T = unknown> {
 }
 
 const proxyAgents = new Map<string, ProxyAgent>();
+
+/**
+ * 判断主机名是否属于本机 / 内网 / 链路本地 / 组播等不应被任意直链访问的地址。
+ * 处理范围：localhost 等本地主机名、IPv4 私有/保留段、IPv6 回环/唯一本地/链路本地/组播，
+ * 以及 Node/WHATWG URL 规范化后的 IPv4-mapped IPv6（如 [::ffff:7f00:1] = 127.0.0.1、[::ffff:a9fe:a9fe] = 169.254.169.254）。
+ */
+export function isPrivateHostname(hostname: string): boolean {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!h) return true;
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  if (h === "metadata" || h === "metadata.google.internal") return true;
+
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some((n) => n > 255)) return false; // 非法 IPv4 交给 fetch 报错
+    const [a, b, c] = octets;
+    if (a === 0 || a === 10 || a === 127) return true; // 本网络 / 私有 / 回环
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+    if (a === 169 && b === 254) return true; // 链路本地 / 云元数据 169.254.169.254
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 168) return true; // 192.168/16
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0/24, 192.0.2/24
+    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15
+    if (a === 198 && b === 51 && c === 100) return true; // 198.51.100/24
+    if (a === 203 && b === 0 && c === 113) return true; // 203.0.113/24
+    if (a >= 224) return true; // 组播与保留地址
+    return false;
+  }
+
+  if (h.includes(":")) {
+    if (h === "::" || h === "::1") return true;
+    // IPv4-mapped IPv6：点分形式 ::ffff:127.0.0.1 或 WHATWG URL 规范化后的十六进制形式 ::ffff:7f00:1
+    if (h.startsWith("::ffff:")) {
+      const rest = h.slice("::ffff:".length);
+      if (rest.includes(".")) return isPrivateHostname(rest);
+      const mm = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+      if (mm) {
+        const hi = parseInt(mm[1], 16);
+        const lo = parseInt(mm[2], 16);
+        const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+        return isPrivateHostname(ipv4);
+      }
+    }
+    if (/^f[cd][0-9a-f]{0,2}:/.test(h)) return true; // fc00::/7 唯一本地地址
+    if (/^fe[89ab][0-9a-f]?:/.test(h)) return true; // fe80::/10 链路本地
+    if (/^ff[0-9a-f]{2}:/.test(h)) return true; // 组播
+    return false;
+  }
+  return false;
+}
 
 export function getProxyAgent(proxy?: string): Dispatcher | undefined {
   const p = proxy?.trim();
@@ -70,6 +125,136 @@ export function mergeCookieString(existing: string, setCookieHeaders: string[]):
     }
   }
   return Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
+}
+
+/**
+ * 请求上下文：替代直接使用全局 fetch / AbortSignal.timeout。
+ *  - 测试可以注入 fetchImpl，把「请求哪个地址」变成可观测、可断言的（离线契约测试）；
+ *  - 未注入时行为与原先完全一致。
+ */
+export interface HttpContext {
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+}
+
+let httpContext: HttpContext | undefined;
+
+/** 设置/清除 HTTP 请求上下文（用于测试注入；传 undefined 恢复默认行为） */
+export function setHttpContext(ctx: HttpContext | undefined): void {
+  httpContext = ctx;
+}
+
+export function getHttpContext(): HttpContext | undefined {
+  return httpContext;
+}
+
+/**
+ * 在指定上下文内执行（异步期间生效，结束后自动恢复）。
+ * 注意：底层是模块级变量，仅用于测试注入，不支持并发隔离；生产并发场景不要依赖它。
+ */
+export async function runWithHttpContext<T>(ctx: HttpContext, fn: () => Promise<T>): Promise<T> {
+  const prev = httpContext;
+  httpContext = ctx;
+  try {
+    return await fn();
+  } finally {
+    httpContext = prev;
+  }
+}
+
+/** 合并「外部可中止信号」与「超时信号」 */
+function combineSignals(timeoutMs: number, external?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!external) return timeout;
+  const anyFn = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === "function") return anyFn([external, timeout]);
+  return timeout;
+}
+
+/** fetch 信息被测试替换时返回的「只含探测信息」响应（不下载真实内容） */
+export interface HttpProbeResult {
+  status: number;
+  ok: boolean;
+  url: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * 用当前的请求上下文做一次探测（HEAD 优先，失败回退 Range GET）。
+ * 测试里注入了 fetchImpl 时只拿到响应头，不会真的请求网络、也不会传输文件内容，
+ * 这样「解析直链」这类只需元数据的操作就能离线且快速地跑完。
+ * 未注入时直接返回 null，调用方按原逻辑继续。
+ */
+export async function probeWithHttpContext(url: string, headers: Record<string, string>, timeoutMs = 20000): Promise<HttpProbeResult | null> {
+  const ctxNow = httpContext;
+  if (!ctxNow?.fetchImpl) return null;
+  const attempt = async (method: string, extra: Record<string, string>): Promise<HttpProbeResult> => {
+    const resp = await (ctxNow.fetchImpl as typeof fetch)(url, {
+      method,
+      headers: { ...headers, ...extra },
+      redirect: "follow",
+      signal: combineSignals(timeoutMs, ctxNow.signal),
+    } as never);
+    const h: Record<string, string> = {};
+    resp.headers.forEach((v, k) => {
+      h[k.toLowerCase()] = v;
+    });
+    try {
+      // 丢弃响应体，避免测试注入的 fetch 把整个文件读进内存
+      await (resp.body as ReadableStream | null)?.cancel?.();
+    } catch {
+      /* 忽略 */
+    }
+    return { status: resp.status, ok: resp.status >= 200 && resp.status < 300, url: resp.url || url, headers: h };
+  };
+  try {
+    const head = await attempt("HEAD", {});
+    if (head.status < 400) return head;
+  } catch {
+    /* HEAD 被拒或网络异常，尝试 Range GET */
+  }
+  try {
+    return await attempt("GET", { Range: "bytes=0-0" });
+  } catch {
+    return null;
+  }
+}
+
+/** 流式读取响应体，最多 maxBytes 字节后取消，防止探测请求把整个大文件读进内存 */
+async function readResponseLimited(resp: Response, maxBytes: number): Promise<Uint8Array> {
+  const body = resp.body as ReadableStream<Uint8Array> | null;
+  if (!body || typeof body.getReader !== "function") {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    return buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      const remaining = maxBytes - total;
+      const slice = value.length > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.length;
+      if (slice.length < value.length) break;
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* 忽略取消异常 */
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
 }
 
 interface PacerState {
@@ -178,6 +363,8 @@ export class HttpClient {
       timeoutMs = 30000,
       responseType = "auto",
       proxy,
+      redirect = "follow",
+      maxBytes,
     } = opts;
 
     const maxRetries = Math.max(0, Math.min(8, opts.maxRetries ?? this.opts.maxRetries ?? 2));
@@ -195,6 +382,8 @@ export class HttpClient {
 
     const dispatcher = getProxyAgent(proxy || this.defaultProxy);
     let lastError: unknown = null;
+    const ctxNow = httpContext;
+    const doFetch: typeof fetch = ctxNow?.fetchImpl || (undiciFetch as unknown as typeof fetch);
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (state && (baseInterval > 0 || state.intervalMs > 0 || state.cooldownUntil > Date.now())) {
@@ -202,14 +391,14 @@ export class HttpClient {
       }
 
       try {
-        const resp = await undiciFetch(url, {
+        const resp = await doFetch(url, {
           method,
           headers,
           body: body as never,
-          dispatcher,
-          redirect: "follow",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+          ...(dispatcher ? { dispatcher } : {}),
+          redirect,
+          signal: combineSignals(timeoutMs, ctxNow?.signal),
+        } as never);
 
         const setCookies =
           (resp.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
@@ -219,7 +408,7 @@ export class HttpClient {
 
         let data: unknown;
         if (responseType === "arraybuffer") {
-          data = await resp.arrayBuffer();
+          data = maxBytes && maxBytes > 0 ? await readResponseLimited(resp, maxBytes) : await resp.arrayBuffer();
         } else {
           const text = await resp.text();
           if (responseType === "text") {

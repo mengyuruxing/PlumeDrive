@@ -33,6 +33,7 @@ import type {
 } from "./types.js";
 import { AdapterError, type AdapterContext, type NetdiskAdapter } from "./adapters/base.js";
 import { createAdapterRegistry, listProviderMetas } from "./adapters/index.js";
+import { normalizeDirectUrl } from "./adapters/direct.js";
 import { Vault } from "./vault.js";
 import { AccountStore } from "./accounts.js";
 import { detectLinks, extractPwd, stripToShareUrl } from "./detector.js";
@@ -85,6 +86,7 @@ function defaultSettings(): AppSettings {
     chunkSizeMb: 16,
     timeoutSeconds: 30,
     proxy: "",
+    allowPrivateDirect: false,
     webdav: { enabled: false, host: "127.0.0.1", port: 19090, username: "plume", password: "" },
     mcp: { enabled: true, host: "127.0.0.1", port: 18923, token: "" },
     theme: "dark",
@@ -107,6 +109,7 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
   next.chunkSizeMb = Math.min(128, Math.max(1, Math.floor(Number(next.chunkSizeMb) || 16)));
   next.timeoutSeconds = Math.min(180, Math.max(5, Math.floor(Number(next.timeoutSeconds) || 30)));
   next.glassIntensity = Math.min(1.5, Math.max(0.5, Number(next.glassIntensity) || 1));
+  next.allowPrivateDirect = next.allowPrivateDirect === true;
   next.webdav.port = Math.min(65535, Math.max(1024, Math.floor(Number(next.webdav.port) || 19090)));
   next.mcp.port = Math.min(65535, Math.max(1024, Math.floor(Number(next.mcp.port) || 18923)));
   return next;
@@ -278,6 +281,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       minIntervalMs: account ? 120 : 80,
     }),
     account,
+    allowPrivateNetwork: settings.allowPrivateDirect === true,
   });
 
   function getAdapter(provider: string): NetdiskAdapter {
@@ -515,7 +519,19 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       const text = input.textOrUrl;
       const cleanUrl = stripToShareUrl(text);
       const pwd = input.pwd || extractPwd(text);
-      const found = findProviderByUrl(text);
+      let found = findProviderByUrl(text);
+      if (!found) {
+        // 兜底：识别不出网盘、但确实是 http(s) 地址时，走通用直链适配器，
+        // 让「任意文件直链」也能解析（重命名为真实文件名、探测大小与断点续传能力）。
+        const detectedList = detectLinks(text);
+        // 按 cleanUrl 找到对应的识别结果，避免混合文本里 magnet 排在前面时把合法的 http 直链误判掉
+        const detected = detectedList.find((d) => d.url === cleanUrl) || detectedList.find((d) => cleanUrl.startsWith(d.url));
+        const looksLikeHttpUrl = /^https?:\/\//i.test(cleanUrl);
+        const isDirectLike = !detected || detected.provider === "direct" || detected.provider === "video" || detected.provider === "unknown";
+        if (registry.has("direct") && looksLikeHttpUrl && isDirectLike) {
+          found = { provider: "direct" as ProviderId, cleanUrl, pwd };
+        }
+      }
       if (!found) {
         throw new AdapterError("UNSUPPORTED_URL", `无法识别该链接属于哪家网盘，或链接格式不完整：${cleanUrl.slice(0, 120)}`);
       }
@@ -523,7 +539,25 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       if (!ad.meta.capabilities.parseShare) {
         throw new AdapterError("SHARE_UNSUPPORTED", `${ad.meta.shortName} 暂不支持分享链接解析，请在「网盘文件」中直接浏览下载。`);
       }
-      const acc = input.accountId ? accounts.get(input.accountId) : accounts.findDefault(found.provider);
+      let acc: StoredAccount | undefined;
+      if (input.accountId) {
+        const picked = accounts.get(input.accountId);
+        if (!picked) {
+          throw new AdapterError(
+            "ACCOUNT_NOT_FOUND",
+            "所选网盘账号不存在或已被删除，请重新选择账号，或清空账号后按匿名方式解析。",
+          );
+        }
+        if (picked.provider !== found.provider) {
+          throw new AdapterError(
+            "ACCOUNT_PROVIDER_MISMATCH",
+            `所选账号属于「${picked.provider}」，不能用于解析「${found.provider}」分享；请选择同一家网盘的账号或留空。`,
+          );
+        }
+        acc = picked;
+      } else {
+        acc = accounts.findDefault(found.provider);
+      }
       const ctx = makeCtx(acc || undefined);
       const parsed = await ad.parseShare(ctx, found.cleanUrl, pwd);
       const id = crypto.randomUUID();
@@ -543,6 +577,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
         accountId: acc?.id,
         createdAt: now,
         expiresAt: now + 12 * 3600 * 1000,
+        ...(parsed.warnings?.length ? { warnings: parsed.warnings } : {}),
       };
       const rec: ParseRecord = {
         id,
@@ -592,12 +627,16 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
           const matched = findMatchingFile(l, batch) || batch[0];
           const rel = (matched && dirOf.get(matched.id)) || [];
           const saveDir = joinSafe(rootTarget, rel);
+          // 通用直链分享的下载地址同样受内网限制约束；其它网盘/本地存储（WebDAV/OpenList）保持既有行为
+          const allowPrivate = rec.view.provider === "direct" ? settings.allowPrivateDirect === true : true;
+          const safeUrl = rec.view.provider === "direct" ? normalizeDirectUrl(l.url, { allowPrivate }) : l.url;
           const task = downloadManager.enqueue(
-            { ...l, fileName: l.fileName || matched?.name || "download.bin" },
+            { ...l, url: safeUrl, fileName: l.fileName || matched?.name || "download.bin" },
             saveDir,
             {
               provider: rec.view.provider,
               accountId: rec.view.accountId,
+              allowPrivateNetwork: allowPrivate,
               refreshLink: matched ? async () => {
                 const freshAccount = (rec.view.accountId ? accounts.get(rec.view.accountId) : undefined) || rec.account;
                 const freshLinks = await rec.adapter.getShareDownloadLinks(makeCtx(freshAccount), rec.context, [matched]);
@@ -627,6 +666,12 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       }
       const targetAccount = accounts.get(input.targetAccountId);
       if (!targetAccount) throw new AdapterError("ACCOUNT_NOT_FOUND", "请先选择或登录用于接收转存的网盘账号。");
+      if (targetAccount.provider !== rec.view.provider) {
+        throw new AdapterError(
+          "ACCOUNT_PROVIDER_MISMATCH",
+          `转存目标账号属于「${targetAccount.provider}」，与当前分享的网盘「${rec.view.provider}」不一致；请选择同一家网盘的账号接收转存。`,
+        );
+      }
 
       const t: TransferTaskInfo = {
         id: crypto.randomUUID(),
@@ -641,6 +686,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       saveTransfers();
       emit({ type: "transfers", transfers });
 
+      let saveResult: SaveShareResult | undefined;
       try {
         // 用目标接收账号重建分享上下文，避免 stoken 归属解析账号导致转存鉴权失败
         const targetCtx = makeCtx(targetAccount);
@@ -678,6 +724,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
         saveTransfers(); emit({ type: "transfers", transfers });
 
         const result: SaveShareResult = await ad.saveShareItems(targetCtx, saveContext, saveItems, input.targetDir || "0");
+        saveResult = result;
         t.status = result.ok ? "completed" : "failed";
         t.progress = 100;
         t.detail = result.message;
@@ -697,7 +744,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       return {
         ok: t.status === "completed",
         savedCount: t.status === "completed" ? (input.fileIds.includes("*") ? rec.view.totalCount || 1 : input.fileIds.length) : 0,
-        targetDir: input.targetDir,
+        targetDir: saveResult?.targetDir || input.targetDir,
         message: t.detail || "",
         taskId: t.id,
       };
@@ -711,10 +758,13 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
         }
         throw new AdapterError("BAD_URL", "请输入有效的 http(s) 下载链接。");
       }
+      // 下载接口与解析接口共用同一套直链安全校验（协议、凭据、默认拒绝本机/内网地址）
+      const allowPrivate = settings.allowPrivateDirect === true;
+      const safeUrl = normalizeDirectUrl(url, { allowPrivate });
       return downloadManager.enqueue(
-        { url, fileName: input.fileName || guessFileNameFromUrl(url) || "download.bin", headers: input.headers, canRange: true },
+        { url: safeUrl, fileName: input.fileName || guessFileNameFromUrl(safeUrl) || "download.bin", headers: input.headers, canRange: true },
         input.targetDir?.trim() || settings.downloadDir,
-        { provider: input.provider || "direct" },
+        { provider: input.provider || "direct", allowPrivateNetwork: allowPrivate },
       );
     },
 
@@ -1047,7 +1097,7 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
   // 防 DNS Rebinding：仅允许本机 Host 头访问
   app.use("*", async (c, next) => {
     const h = (c.req.header("host") || "").toLowerCase();
-    if (h && !h.startsWith("127.0.0.1") && !h.startsWith("localhost")) {
+    if (h && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(h)) {
       return c.json({ error: { code: "FORBIDDEN_HOST", message: "仅允许从本机访问" } }, 403);
     }
     await next();

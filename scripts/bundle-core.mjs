@@ -26,6 +26,10 @@ await build({
   format: "esm",
   sourcemap: false,
   logLevel: "warning",
+  // 适配器里的动态 import("./xxx.js") 必须一起打进单文件：否则从 bundle 运行时这些文件不存在，
+  // 对应网盘会被 tryLoad 静默跳过（表现为「暂不支持的网盘类型」）。
+  // node:* 内置模块仍保持 external，不进包。
+  packages: "bundle",
   banner: {
     js: "import { createRequire as __plumeCreateRequire } from 'node:module'; const require = __plumeCreateRequire(import.meta.url);",
   },

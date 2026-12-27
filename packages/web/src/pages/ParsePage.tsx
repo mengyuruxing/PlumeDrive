@@ -144,13 +144,17 @@ export function ParsePage() {
       let provider: ParsedUrl["provider"] = "unknown";
       if (/quark\.cn/i.test(url)) provider = "quark";
       else if (/pan\.baidu\.com|yun\.baidu\.com/i.test(url)) provider = "baidu";
+      else if (/aliyundrive\.com|alipan\.com|aliyundrive\.cn|alipan\.cn/i.test(url)) provider = "aliyun";
       else if (/123pan\.com|123865\.com|123912\.com/i.test(url)) provider = "pan123";
       else if (/115\.com/i.test(url)) provider = "pan115";
       else if (/xunlei\.com/i.test(url)) provider = "xunlei";
       else if (/uc\.cn/i.test(url)) provider = "uc";
+      else if (/cloud\.189\.cn/i.test(url)) provider = "aligo";
       else if (/139\.com/i.test(url)) provider = "c139";
       else if (/lanzou/i.test(url)) provider = "lanzou";
       else if (/guangya/i.test(url)) provider = "guangya";
+      else if (/drive\.google\.com|docs\.google\.com/i.test(url)) provider = "gdrive";
+      else if (/1drv\.ms|1drv\.live\.com|onedrive\.live\.com|onedrive\.com/i.test(url)) provider = "onedrive";
       else if (/magnet:/i.test(url)) provider = "magnet";
       else provider = "direct";
       out.push({ raw: url, url, provider, valid: true });

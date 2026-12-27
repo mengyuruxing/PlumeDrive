@@ -1,5 +1,6 @@
 import type { ProviderId, ProviderMeta } from "../types.js";
 import type { NetdiskAdapter } from "./base.js";
+import { DirectAdapter } from "./direct.js";
 import { OpenListAdapter } from "./openlist.js";
 import { WebDavAdapter } from "./webdav.js";
 
@@ -17,7 +18,8 @@ async function tryLoad(label: string, loader: () => Promise<NetdiskAdapter | und
 
 export function createAdapterRegistrySync(): Map<ProviderId, NetdiskAdapter> {
   const map = new Map<ProviderId, NetdiskAdapter>();
-  for (const ad of [new OpenListAdapter(), new WebDavAdapter()]) map.set(ad.meta.id, ad);
+  // 直链适配器不依赖网络/外部模块，同步注册即可；OpenList / WebDAV 仍保持原来的同步注册顺序
+  for (const ad of [new DirectAdapter(), new OpenListAdapter(), new WebDavAdapter()]) map.set(ad.meta.id, ad);
   return map;
 }
 
@@ -42,6 +44,10 @@ export async function createAdapterRegistry(): Promise<Map<ProviderId, NetdiskAd
     tryLoad("lanzou", async () => new (await import("./lanzou.js")).LanzouAdapter()),
     tryLoad("ilanzou", async () => new (await import("./lanzou.js")).ILanzouAdapter()),
     tryLoad("guangya", async () => new (await import("./guangya.js")).GuangyaAdapter()),
+    tryLoad("aliyun", async () => new (await import("./aligo.js")).AliyunAdapter()),
+    tryLoad("aligo", async () => new (await import("./telecom189.js")).Telecom189Adapter()),
+    tryLoad("gdrive", async () => new (await import("./gdrive.js")).GoogleDriveAdapter()),
+    tryLoad("onedrive", async () => new (await import("./onedrive.js")).OneDriveAdapter()),
   ]);
   results.forEach(add);
   return map;
@@ -49,9 +55,15 @@ export async function createAdapterRegistry(): Promise<Map<ProviderId, NetdiskAd
 
 export function listProviderMetas(registry: Map<ProviderId, NetdiskAdapter>): ProviderMeta[] {
   const order: ProviderId[] = [
-    "quark", "baidu", "pan123", "pan115", "xunlei", "uc", "c139", "lanzou", "ilanzou", "guangya", "openlist", "webdav",
+    "quark", "baidu", "aliyun", "pan123", "pan115", "xunlei", "uc", "aligo", "c139", "lanzou", "ilanzou", "guangya",
+    "gdrive", "onedrive", "openlist", "webdav", "direct",
   ];
-  return order
+  const metas = order
     .map((id) => registry.get(id)?.meta)
     .filter((m): m is ProviderMeta => Boolean(m));
+  // 注册表里若出现 order 未列出的 provider（未来新增但忘记排序），也要展示，避免「实现了却被藏起来」
+  for (const [id, ad] of registry) {
+    if (!order.includes(id)) metas.push(ad.meta);
+  }
+  return metas;
 }

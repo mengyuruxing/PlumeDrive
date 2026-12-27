@@ -4,7 +4,7 @@
 
 PlumeDrive 是一款完全开源（**AGPL-3.0-or-later**）的本地优先桌面/服务应用：
 - **复刻并升级 PanTools 的多网盘工作台流程**：一个界面统一管理多个网盘、多账号，批量转存、跨账号搜索、链接监控自动转存，内置标准 MCP 服务供 AI 一键调用。
-- **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、123、115、139 和彩云、蓝奏云、蓝奏优享版、光鸭等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘。
+- **移植复刻开源项目「云析 YunX」的解析与下载内核**：支持夸克、UC、迅雷、百度、阿里云盘、123、115、天翼云盘、139 和彩云、蓝奏云、蓝奏优享版、光鸭、Google Drive、OneDrive 等网盘的分享链接解析（算法移植自 [CYQawa/YunX](https://github.com/CYQawa/YunX) 与 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)），配合自研多线程 Range 分片断点续传下载引擎，直接把文件下载到本机硬盘；任意 HTTP/HTTPS 文件直链也能自动识别文件名、大小与续传能力后直接下载。
 - **「不用手动 F12」的登录体验**（Electron 桌面版）：点击「网页登录」弹出网盘**官方登录页**，你在里面扫码或账号登录后，程序自动捕获 Cookie 并通过后端校验加密保存；同时支持**界面内二维码扫码登录**、OAuth 跳转登录与手动 Cookie/Token 粘贴，以及桥接本地 [OpenList](https://github.com/OpenListTeam/OpenList)（把 OpenList 已挂载的 40+ 存储直接接入进来）。
 - **苹果式毛玻璃动态设计**：多层半透明磨砂材质、环境流光、内高光折射边框、细腻颗粒噪点、Apple 风格 Spring 弹簧物理动效与 GSAP 波浪入场，支持深浅双主题与多组极光配色。
 - **在线检查更新与一键更新**：「扩展与设置」页内置版本与在线更新卡片，从 GitHub 官方 Release 检查新版本；Windows 便携版校验 SHA-256 后自动备份并一键替换程序文件、重启完成更新（账号、设置与下载文件保持不变），源码 / Web 模式只给出 `git pull` 指引，绝不覆盖源码目录。
@@ -51,7 +51,7 @@ AI 可调用工具（自动带 `plumedrive_` 前缀）：
 
 ## 快速开始（源码开发）
 
-环境要求：Node.js ≥ 22.14（推荐 24），pnpm ≥ 10。
+环境要求：Node.js ≥ 22.14（推荐 24），pnpm ≥ 10.26（推荐 12，仓库已在 `engines.pnpm` 声明 `>=10.26.0` 并配置 `allowBuilds`）。
 
 ```bash
 pnpm install
@@ -89,17 +89,22 @@ node scripts/build-portable.mjs --out D:\Temp\plume-portable-test
 ```bash
 pnpm check              # 一键检查：全仓类型检查 + 单元测试（提交 PR 前推荐）
 pnpm typecheck          # 全仓 TypeScript 类型检查
-pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、限流退避与过期换链等（34 项）
+pnpm test               # Vitest 单元测试：多线程 Range 下载哈希校验、提取码识别、Vault 加密、123 官方签名向量、游客拒绝、在线更新器与 API 边界、限流退避与过期换链、新增网盘适配器契约与安全回归等（115 项）
 pnpm build              # 构建前端、后端单文件内核与桌面壳
-pnpm test:downloads     # 18 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
+pnpm test:downloads     # 自动先打包内核，再跑 33 项隔离下载全场景测试（不触碰你的真实账号库与默认目录）
 ```
 
-`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，以及本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
+`pnpm test:downloads` 覆盖：多线程 Range 分片字节级 SHA-256 校验、重名自动改名 `(1)`、不传 `targetDir` 走默认下载目录（中文路径）、服务端不支持 Range 时的单流回退、中文/特殊字符文件名、暂停生成 `.plume.json` 断点后续传至哈希一致、取消与失败后重试、并发任务数上限，本地 WebDAV / OpenList 服务的建号鉴权、目录浏览、文件夹递归下载保留层级，阿里云盘（分享解析 + 提取码 + 子目录 + 下载 + 转存 + 账号校验 + Cookie 粘贴登录 + 默认 targetDir=0 归一化）、天翼云盘（分享码/提取码 + 登录风控 + 分享下载明确提示）、Google Drive（文件夹解析 + 子目录 + 单文件 HEAD 元数据）、OneDrive（1drv.ms 短链 + 子目录 + 下载校验）与通用直链的离线合成 mock，并通过真实 MCP Streamable HTTP 调用 `download_direct` / `download_drive_files` / `get_download_tasks` / `control_download_task` 验证返回 `localPath`。
+
+> `pnpm test:downloads` 会自动先执行 `node scripts/bundle-core.mjs`（也可单独运行 `pnpm build:bundle`）；设置环境变量 `PLUME_SUITE_USE_PORTABLE=1` 才会改用 `release/` 里便携包的旧副本。
+> 新增网盘的接口在测试中通过 `setHttpContext` 注入 fetch 映射到本机 mock，不会真正访问阿里云盘 / 天翼云盘 / Google Drive / OneDrive 的服务器，也不需要任何真实账号、Cookie 或 Token。
+> 依赖安装使用 pnpm 12 的 `allowBuilds` 配置（见 `pnpm-workspace.yaml`），直接运行 `pnpm install` / `pnpm check` / `pnpm test:downloads` 即可，无需 `--config.verify-deps-before-run=false`。
 
 ## 安全与合规说明
 
 - **凭证本地加密**：账号 Cookie / Token 使用 AES-256-GCM 加密存储在本地数据目录（桌面版优先使用系统 `safeStorage`），绝不上传第三方服务器；界面与日志只展示脱敏掩码。
 - **仅监听本机回环地址**：默认服务绑定 `127.0.0.1` 并校验 Host 头防 DNS Rebinding；MCP 端口可选 Bearer Token 保护。
+- **通用直链默认拒绝内网地址**：直链解析与下载（含 `/api/download/url`、MCP `download_direct`、直链分享下载与下载器逐跳重定向）默认拒绝 `127.0.0.1`、局域网、链路本地、云元数据地址以及 `[::ffff:7f00:1]` 这类 IPv4-mapped IPv6 形式；只有手动在「扩展与设置」开启「允许直链访问内网地址」后才放行 NAS / 本机地址。探测响应体最多读取 2KB 即取消，网页（HTML）一律不会被当作文件。主机名只做字面量校验、不做 DNS 解析，DNS 指向内网（如 `127.0.0.1.sslip.io` / rebinding）仍是已知残余风险，请保持本地服务只监听回环地址。
 - **不破解限速与会员权益**：本项目不提供加速下载或突破转存/空间限制的能力。非会员网盘限速、分享下载配额等规则由网盘官方决定，工具仅在你自己账号的合法权限内代替手工操作。
 - **账号风控风险**：非官方 Cookie/API 调用存在触发网盘风控的可能（尤其百度网盘，云析官方也明确提示不建议用于百度）。请优先使用官方 OAuth/Open API 驱动（如 115 Open、123 Open、OpenList 官方驱动），并仅下载你有权下载的内容。
 

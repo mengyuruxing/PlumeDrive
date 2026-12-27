@@ -234,6 +234,40 @@ describe("DownloadManager 多线程 Range 下载", () => {
     expect(path.basename(dlPath)).not.toContain("?");
     fs.rmSync(dir, { recursive: true, force: true });
   }, 30000);
+
+  it("allowPrivateNetwork=false 时拒绝本机/IPv4-mapped IPv6 地址（不发真实请求）", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plume-dl-guard-"));
+    const dm = new DownloadManager({
+      getThreadCount: () => 2,
+      getMaxConcurrent: () => 1,
+      getChunkSizeMb: () => 1,
+      getTimeoutMs: () => 3000,
+    });
+    const waitFinal = async (id: string) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const t = dm.list().find((x) => x.id === id);
+        if (t && (t.status === "failed" || t.status === "completed")) return t;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return dm.list().find((x) => x.id === id)!;
+    };
+    const t1 = dm.enqueue({ url: `${baseUrl}/should-not-download.bin`, fileName: "guard-1.bin" }, dir, { allowPrivateNetwork: false });
+    const r1 = await waitFinal(t1.id);
+    expect(r1.status).toBe("failed");
+    expect(r1.error || "").toMatch(/不允许访问本机|内网/);
+
+    const t2 = dm.enqueue({ url: "http://[::ffff:7f00:1]/should-not-download.bin", fileName: "guard-2.bin" }, dir, { allowPrivateNetwork: false });
+    const r2 = await waitFinal(t2.id);
+    expect(r2.status).toBe("failed");
+    expect(r2.error || "").toMatch(/不允许访问本机|内网/);
+
+    const t3 = dm.enqueue({ url: "http://[::ffff:a9fe:a9fe]/latest/meta-data/", fileName: "guard-3.bin" }, dir, { allowPrivateNetwork: false });
+    const r3 = await waitFinal(t3.id);
+    expect(r3.status).toBe("failed");
+    expect(r3.error || "").toMatch(/不允许访问本机|内网/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 20000);
 });
 
 describe("HttpClient 限流退避 Pacer（参考 rclone pacer 思路）", () => {

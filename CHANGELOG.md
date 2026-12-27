@@ -2,6 +2,53 @@
 
 本项目遵循语义化版本（Semantic Versioning）思路记录公开变更。本文件从 **v0.2.0** 开始记录；更早版本未在此文件回溯整理。
 
+## [Unreleased]
+
+### 新增：国际网盘 Google Drive 与 OneDrive（公开分享，免登录）
+
+- **Google Drive（`gdrive`）**：识别 `drive.google.com/file/d/*`、`drive.google.com/drive/folders/*`、`drive.google.com/open?id=*` 与 `docs.google.com` 文档链接；解析文件夹页面内嵌 `_DRIVE_ivd` 数据列出文件/子目录/Google 文档；单文件用下载端点 HEAD 取真实文件名与大小（失败回退查看页面标题）；Google 文档/表格/幻灯片自动导出为 docx/xlsx/pptx；分享直链带官方 Referer。
+- **OneDrive（`onedrive`）**：识别 `1drv.ms` / `1drv.live.com` 短链与 `onedrive.live.com` / `onedrive.com` 链接；短链先跟随重定向还原完整分享地址，再按 Microsoft Graph 匿名 shares 接口读取根条目与子目录（支持 `@odata.nextLink` 分页）；下载优先使用条目上的 `@microsoft.graph.downloadUrl`，缺失时回退 Graph content 端点。
+- 两个国际网盘均为 `authMethods: ["none"]`（免登录公开分享），`ProviderMeta.capabilities` 明确声明只支持分享解析与下载，不支持转存/个人盘；界面新增品牌图标与预览元数据，账号弹窗对免登录网盘不再展示 Cookie 输入表单。
+- 新增 19 条单元测试（`packages/core/tests/intl-adapters.test.ts`）与 2 条下载套件端到端用例（Google Drive 文件夹/子目录/单文件 HEAD、OneDrive 短链/子目录/下载哈希校验），全部使用本机合成 mock。
+
+### 新增：阿里云盘、天翼云盘（189）与通用直链适配器
+
+- **阿里云盘（`aliyun`）**：`alipan.com/s/*`、`aliyundrive.com/s/*` 分享链接识别（含 `?code=` 与「提取码:」文案）；匿名接口读分享信息、提取码换分享令牌、分页列分享目录、取分享直链（带官方 Referer 防盗链）、登录后转存到自己网盘并浏览个人盘、`refresh_token` 自动换 `access_token`。
+- **天翼云盘（`aligo`）**：`cloud.189.cn/web/share?code=*` 与 `/t/*` 短链识别；`code` 当分享主键、提取码走表单 `accessCode`；分享目录与子目录浏览；个人盘目录与取直链（需要登录态）。
+- **通用直链（`direct`）**：任意 http(s) 链接 HEAD/Range 探测真实文件名、大小与续传能力；拒绝 `user:pass@`、拒绝把 HTML 页面当文件；`/api/share/parse` 对识别不出网盘的普通链接自动兜底到它，以前只能识别不能解析的直链现在可用。
+- 界面与桌面壳同步：新增 3 个品牌图标、预览元数据、Cookie 提示与桌面 `ProviderId` 联合类型；登录窗口兜底信息补上阿里云盘与天翼云盘。
+- 适配器列表不再「漏项就静默隐藏」：注册表里出现但未列进排序表的 provider 也会展示。
+
+### 修复
+
+- **审查修复：阿里云盘账号接入与个人盘/转存**：`credentials()` 按 Cookie 键名区分 `refresh_token` / `access_token`，支持 Cookie 粘贴 `refresh_token=...`、裸 `refresh_token`、整段 token JSON 与结构化字段；桌面网页登录窗口为阿里云盘读取 `localStorage/sessionStorage.token` 整段 JSON 并作为 token 提交。`/v2/user/get` 的真实 `resource_drive_id` / `default_drive_id` 会被缓存，个人盘列表与取直链不再使用非法字符串 `"resource"`；转存默认目标 `0` / `/` / 空统一归一化为 `root`；`apiErrorCode` 不再把 HTTP 4xx/5xx 且无错误码的 JSON 当作成功，登录失效与限流/5xx 区分处理；token 缓存重试只清理当前账号；分享目录分页达上限时返回 `warnings`。
+- **审查修复：天翼云盘登录态与取直链**：`validateAccount` / `shareInfo` / `listShareDir` / `listAccountFiles` 先检查 HTTP 状态，业务成功必须显式 `res_code === 0`（校验还要求存在 `loginName` 等登录标识）；分享接口在账号已登录时携带 Cookie，支持需要登录的风控分享。个人盘下载读取顶层 `downloadUrl`（兼容 `fileDownloadUrl`、`fileInfo`），`//` 协议相对地址补全为 `https://` 并校验 http(s)；分享文件直接下载降级为不支持（`directLocalDownload: false`），给出「请先转存到自己网盘」的明确提示，不再错误调用个人盘接口。补充分享信息缓存 TTL 与容量上限。
+- **审查修复：通用直链安全与探测**：HEAD 返回 200 `text/html` 与 GET 返回 HTML（含未声明 Content-Type 时的响应体识别）都会判为网页而不是文件；GET Range 探测改为流式读取最多 2KB 后取消响应体（新增 `HttpClient` 的 `maxBytes` 与 `redirect: "manual"` 支持），不再把整个文件读进内存；默认拒绝本机/内网/链路本地/云元数据地址并逐跳校验重定向，需在「扩展与设置」显式开启「允许直链访问内网地址」（`AppSettings.allowPrivateDirect`）才放行 NAS 内网直链；修复 Host 头校验把 `localhost.evil.com` 误判为本地的问题。
+- **审查修复：链接识别与 Google Drive 边界**：所有网盘规则增加严格主机边界校验，默认只用 host + pathname 匹配（仅依赖 query/hash 的规则显式开启），普通链接查询串/路径中的网盘域名不再被误判；纯 URL 的中文路径不再被截断，http-only 直链保留原始协议；Google Drive 文件夹页面缺少 `_DRIVE_ivd`、JSON 损坏或条目格式全不符时抛 `GDRIVE_PARSE_FAILED` 而不是静默返回空目录（合法空数组仍正常返回空列表）；`open?id=` 链接先探测文件夹页面，避免 HEAD 返回 200 的 HTML/zip 把公开文件夹误判为单文件；OneDrive/天翼/阿里云盘分页达上限时返回 `warnings`。
+- **审查修复：错误处理与安全边界**：通用直链对未知主机/接口的测试 mock 一律拦截（不再回退真实公网请求）；跨网盘转存校验目标账号与分享 provider 一致；混合文本（magnet + http 直链）兜底按与 `cleanUrl` 对应的识别结果判断；前端离线识别补齐阿里云盘 / 天翼云盘 / Google Drive / OneDrive；预览列表顺序与后端一致；`saveShareToDrive` 返回适配器归一化后的 `targetDir`。
+- **复查修复：SSRF / 内网限制覆盖下载链路与 IPv4-mapped IPv6**：`/api/download/url`、MCP `download_direct`、直链分享下载与 `DownloadManager` 都接入内网地址校验（直链任务按 `allowPrivateDirect` 开关放行，本地 WebDAV/OpenList 保持既有行为），下载重定向逐跳校验；`isPrivateHostname` 支持 WHATWG URL 规范化后的 IPv4-mapped IPv6（如 `[::ffff:7f00:1]`、`[::ffff:a9fe:a9fe]`）；默认关闭时下载接口直接返回 `DIRECT_BLOCKED_HOST` 且不创建任务。
+- **复查修复：阿里云盘转存中途 token 过期**：批量转存在某项遇到 401 时只刷新一次 token 并重试当前项，不再重跑整批导致已成功文件被重复 copy 与 `savedCount` 多计；普通 Cookie 串不再被误当成裸 refresh_token 请求刷新；传入其它网盘账号时不使用其凭证。
+- **复查修复：跨网盘 `parseShare` 账号隔离**：服务端校验 `accountId` 对应账号的 provider 必须与分享 provider 一致，否则返回 `ACCOUNT_PROVIDER_MISMATCH`；天翼云盘适配器只会携带属于天翼云盘自己的 Cookie。
+- **复查修复：天翼与 Google Drive 兼容边界**：天翼 `validateAccount` 在 HTTP 200 且无错误字段时兼容「成功响应不带 `res_code` 但带 `loginName`」的响应（待真机确认），HTTP 400 等响应里的提取码错误/分享失效优先按业务错误返回；Google Drive `open?id=` 在文件夹页面返回空数组时，若下载端点给出强文件证据则改判为单文件，否则保留空文件夹；`stripToShareUrl` 对纯 URL 后紧跟中文标点/说明（如 `a.zip，请下载`）也能正确清理。
+- **最终复核修复：链接识别中文标点回归**：不再一遇到中文标点就截断 URL，`报告，2026.pdf`、`文件（终版）.zip`、`下载?a=你好，世界` 等 URL 路径/查询串内部的合法中文字符与中文标点完整保留；只在 URL 外侧的说明文本（如 `，请下载`、`。谢谢`、直接紧跟的 `提取码:1234`）出现且不属于文件名/路径段时清理；中文标点连接的多条 URL 仍能拆成两条。
+- **最终复核修复：Google Drive `open?id=` 空文件夹边界**：文件夹页面返回合法空数组时，下载端点返回 `application/zip`（Google 打包文件夹也会返回 zip）不再直接判成单文件；会再看 `/file/d/<id>/view`，明确是文件页才改判，否则保留空文件夹并给出 `warnings` 提示（真机行为待确认）。HEAD 不可用但查看页有标题且无文件夹标记时按单文件处理，避免文件静默变空文件夹。
+- **最终复核修复：下载 Cookie 与账号校验加固**：天翼云盘分享下载链接只在目标主机属于 `189.cn` / `*.189.cn` 时附加 Cookie（`getShareDownloadLinks` 复用 `accountCookie()` 的 provider 校验）；`parseShare` 传入不存在的 `accountId` 不再静默按匿名解析，返回 `ACCOUNT_NOT_FOUND`。
+- **构建与测试流程**：新增 `pnpm build:bundle`；`pnpm test:downloads` 自动先打包内核再运行，干净检出可直接跑；`package.json` 增加 `engines.pnpm >= 10.26`；README / CONTRIBUTING 的 pnpm 版本与测试数量同步更新。
+- **pnpm 12 构建脚本审批配置失效**：`pnpm-workspace.yaml` 里的旧 `onlyBuiltDependencies` 列表在 pnpm 12 不再生效，`pnpm install` / `pnpm check` 的依赖校验会报 `ERR_PNPM_IGNORED_BUILDS`（electron-winstaller、esbuild）。已改为 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`，现在 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 都可直接运行，无需 `--config.verify-deps-before-run=false`。
+- **单文件内核与下载套件测到旧内核**：实测 esbuild 0.28.2 默认构建已会把 `import("./quark.js")` 等适配器内联进单文件，`packages: "bundle"` 仅作为显式保险保留（避免后续 esbuild 配置改动导致适配器丢失）；此前源码修复「测不出来」的真正原因是 `scripts/test-downloads-suite.cjs` 优先使用了 `release/` 里的旧便携包快照。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
+
+### 可测试性
+
+- 新增 `setHttpContext` / `probeWithHttpContext`（`packages/core/src/http.ts`）：测试可以注入 fetch 实现，把公网网盘 API 映射到本机 mock，使「解析分享」这类需要请求网盘的流程可以离线、可断言地跑通。生产环境未注入时行为与原先完全一致。
+
+### 验证记录
+
+- `pnpm --filter @plumedrive/core typecheck`、`pnpm --filter @plumedrive/web typecheck`、`pnpm --filter @plumedrive/desktop typecheck` 通过。
+- `pnpm --filter @plumedrive/core test` 115/115（含上游限流退避/过期换链新增用例与最终复核回归：URL 内部中文标点保留、外侧说明清理与多 URL 拆分、GDrive 空文件夹 zip 边界与查看页文件识别、天翼下载 Cookie 域名限制、跨网盘账号不外发 Cookie 等）。
+- `pnpm test:downloads` 33/33（新增不存在的 `accountId` 返回 `ACCOUNT_NOT_FOUND` 用例；保留此前默认 `allowPrivateDirect=false` 拒绝内网/IPv4-mapped、跨网盘账号拒绝等用例）。
+- `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 无需额外参数直接通过。
+- 全部测试数据为合成 mock，未使用任何真实账号、Cookie、Token 或用户数据。
+
 ## [0.2.2] - 2026-12-26
 
 ### 核心升级：一键更新内置「多源元数据 + 自动测速选镜像 + 失败自动换源 + 强校验 SHA-256」

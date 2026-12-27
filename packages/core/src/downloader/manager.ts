@@ -12,7 +12,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { request as undiciRequest, type Dispatcher } from "undici";
-import { getProxyAgent } from "../http.js";
+import { getProxyAgent, isPrivateHostname } from "../http.js";
 import type { DownloadLinkInfo, DownloadTaskInfo, TaskStatus } from "../types.js";
 
 export interface DownloadManagerOptions {
@@ -80,6 +80,12 @@ interface InternalTask {
   refreshPromise?: Promise<boolean>;
   refreshCount: number;
   lastRefreshAt: number;
+  /**
+   * 是否允许访问本机/内网地址。
+   * 默认 true 仅用于保留既有 WebDAV/OpenList 等本地存储行为；
+   * 任何处理「用户任意 URL」的新调用点都必须显式传 false（只有用户开启 allowPrivateDirect 时才可传 true）。
+   */
+  allowPrivateNetwork: boolean;
 }
 
 const RANGE_RETRIES = 3;
@@ -316,7 +322,17 @@ export class DownloadManager {
 
   // ---------- 对外 API ----------
 
-  enqueue(link: DownloadLinkInfo, saveDir: string, opts?: { provider?: string; accountId?: string; threads?: number; refreshLink?: () => Promise<DownloadLinkInfo | null> }): DownloadTaskInfo {
+  enqueue(
+    link: DownloadLinkInfo,
+    saveDir: string,
+    opts?: {
+      provider?: string;
+      accountId?: string;
+      threads?: number;
+      allowPrivateNetwork?: boolean;
+      refreshLink?: () => Promise<DownloadLinkInfo | null>;
+    },
+  ): DownloadTaskInfo {
     const url = String(link?.url || "").trim();
     if (!url || !/^https?:\/\//i.test(url)) {
       throw new Error("无效的下载链接：仅支持 http/https 直链");
@@ -374,6 +390,7 @@ export class DownloadManager {
       refreshLink: opts?.refreshLink,
       refreshCount: 0,
       lastRefreshAt: 0,
+      allowPrivateNetwork: opts?.allowPrivateNetwork !== false,
     };
     // 若调用方/探测已知文件大小，可直接用于预先规划
     if (!chosen.resume && typeof link.size === "number" && link.size > 0) {
@@ -963,6 +980,7 @@ export class DownloadManager {
     const dispatcher = this.getDispatcher();
     const timeout = this.getTimeout();
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      this.assertHostAllowed(task, currentUrl);
       const reqOpts: NonNullable<Parameters<typeof undiciRequest>[1]> = {
         method,
         headers,
@@ -980,6 +998,7 @@ export class DownloadManager {
         if (!loc) return res;
         let nextUrl: string;
         try { nextUrl = new URL(String(loc), currentUrl).toString(); } catch { return res; }
+        this.assertHostAllowed(task, nextUrl);
         const nextOrigin = new URL(nextUrl).origin;
         if (nextOrigin !== origin) {
           // 跨域重定向时不携带 Cookie/Authorization
@@ -1015,6 +1034,22 @@ export class DownloadManager {
   }
 
   // ---------- 探测 ----------
+
+  /** 逐跳校验下载地址：未显式允许内网时，拒绝本机/私有/链路本地/组播地址（含 IPv4-mapped IPv6） */
+  private assertHostAllowed(task: InternalTask, url: string): void {
+    if (task.allowPrivateNetwork) return;
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      throw new FatalDownloadError("无效的下载链接格式");
+    }
+    if (isPrivateHostname(host)) {
+      throw new FatalDownloadError(
+        "出于安全考虑，当前下载任务不允许访问本机、内网或链路本地地址；请在「扩展与设置」开启「允许直链访问内网地址」后重试。",
+      );
+    }
+  }
 
   private async probe(task: InternalTask, signal: AbortSignal): Promise<{ totalBytes: number; supportsRange: boolean; fileName?: string }> {
     const timeout = this.getTimeout();
