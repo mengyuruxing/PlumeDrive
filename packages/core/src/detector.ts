@@ -43,6 +43,14 @@ const RULES: ProviderRule[] = [
   { provider: "pan115", regex: /115(?:cdn|rc)?\.com\/(sw[A-Za-z0-9]{8,})-([A-Za-z0-9]{4,8})/i, hint: "115 网盘口令" },
   // 光鸭云盘：guangyapan.com/s/<id>
   { provider: "guangya", regex: /guangyapan\.com\/s\/([A-Za-z0-9_-]+)/i, hint: "光鸭云盘" },
+  // Google Drive：drive.google.com/file/d/<id>/view、/drive/folders/<id>、open?id=<id>，以及 docs.google.com 文档
+  { provider: "gdrive", regex: /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/i, hint: "Google Drive" },
+  { provider: "gdrive", regex: /drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?)?folders\/([A-Za-z0-9_-]{10,})/i, hint: "Google Drive" },
+  { provider: "gdrive", regex: /drive\.google\.com\/(?:open|uc)\?(?:[^#\s]*&)?id=([A-Za-z0-9_-]{10,})/i, hint: "Google Drive" },
+  { provider: "gdrive", regex: /docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/([A-Za-z0-9_-]{10,})/i, hint: "Google 文档" },
+  // OneDrive：1drv.ms 短链（/u/s!、/f/s! 等）与 onedrive.live.com / onedrive.com 分享链接
+  { provider: "onedrive", regex: /(?:^|[/.])(?:1drv\.ms|1drv\.live\.com)\/([A-Za-z0-9_!\-./]+)/i, hint: "OneDrive" },
+  { provider: "onedrive", regex: /(?:^|[/.])onedrive(?:\.live)?\.com\/([^\s"'<>?#]*)/i, hint: "OneDrive" },
   // 蓝奏云优享版（必须先于蓝奏云）
   { provider: "ilanzou", regex: /(?:^|[/.])ilanzou\.(?:com|net|org|cn)\/s\/([A-Za-z0-9_-]+)/i, hint: "蓝奏云优享版" },
   // 蓝奏云：lanzou* / lanzoux / lanzoui / lanzoub / lanzoue / lanzouw / lanzoum / lanzouq / lanzouy 等
@@ -175,7 +183,10 @@ function parseSingleToken(rawToken: string, fullText: string, isFirstUrl: boolea
 
   let candidate = cleaned;
   if (!/^https?:\/\//i.test(candidate)) {
-    if (/^(?:pan|yun|drive|www|115|123|cloud|alipan|aliyundrive)\.[a-z0-9-]+\.[a-z]{2,}/i.test(candidate)) {
+    if (
+      /^(?:pan|yun|drive|docs|www|115|123|cloud|alipan|aliyundrive|onedrive)\.[a-z0-9-]+\.[a-z]{2,}/i.test(candidate) ||
+      /^(?:1drv\.ms|1drv\.live\.com)\//i.test(candidate)
+    ) {
       candidate = "https://" + candidate;
     } else {
       return null;
@@ -269,7 +280,7 @@ export function detectLinks(text: string): ParsedUrl[] {
 
   // 如果没有常规 URL，也尝试把「pan.quark.cn/s/xxx」这类无协议文本识别出来
   if (!spans.length) {
-    const bareRe = /(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|(?:pan|yun)\.baidu\.com|(?:aliyundrive|alipan)\.(?:com|cn)|cloud\.189\.cn|yun\.139\.com|123(?:865|912|684|pan)\.(?:com|cn)|share\.123pan\.cn|115(?:cdn|rc)?\.com|guangyapan\.com|(?:[a-z0-9-]+\.)?(?:ilanzou|lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn))\/[^\s"'<>，。；、）)】\]}]+/gi;
+    const bareRe = /(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|(?:pan|yun)\.baidu\.com|(?:aliyundrive|alipan)\.(?:com|cn)|cloud\.189\.cn|drive\.google\.com|docs\.google\.com|1drv\.(?:ms|live\.com)|onedrive(?:\.live)?\.com|yun\.139\.com|123(?:865|912|684|pan)\.(?:com|cn)|share\.123pan\.cn|115(?:cdn|rc)?\.com|guangyapan\.com|(?:[a-z0-9-]+\.)?(?:ilanzou|lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn))\/[^\s"'<>，。；、）)】\]}]+/gi;
     while ((m = bareRe.exec(s))) spans.push({ tok: m[0], start: m.index, end: m.index + m[0].length });
   }
 

@@ -46,6 +46,8 @@ export async function createAdapterRegistry(): Promise<Map<ProviderId, NetdiskAd
     tryLoad("guangya", async () => new (await import("./guangya.js")).GuangyaAdapter()),
     tryLoad("aliyun", async () => new (await import("./aligo.js")).AliyunAdapter()),
     tryLoad("aligo", async () => new (await import("./telecom189.js")).Telecom189Adapter()),
+    tryLoad("gdrive", async () => new (await import("./gdrive.js")).GoogleDriveAdapter()),
+    tryLoad("onedrive", async () => new (await import("./onedrive.js")).OneDriveAdapter()),
   ]);
   results.forEach(add);
   return map;
@@ -53,7 +55,8 @@ export async function createAdapterRegistry(): Promise<Map<ProviderId, NetdiskAd
 
 export function listProviderMetas(registry: Map<ProviderId, NetdiskAdapter>): ProviderMeta[] {
   const order: ProviderId[] = [
-    "quark", "baidu", "aliyun", "pan123", "pan115", "xunlei", "uc", "aligo", "c139", "lanzou", "ilanzou", "guangya", "openlist", "webdav", "direct",
+    "quark", "baidu", "aliyun", "pan123", "pan115", "xunlei", "uc", "aligo", "c139", "lanzou", "ilanzou", "guangya",
+    "gdrive", "onedrive", "openlist", "webdav", "direct",
   ];
   const metas = order
     .map((id) => registry.get(id)?.meta)

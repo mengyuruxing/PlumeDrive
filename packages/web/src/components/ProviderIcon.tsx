@@ -1,5 +1,5 @@
 /**
- * 网盘品牌图标：圆角方形渐变底 + 手绘 SVG 标识（15 个 Provider 全覆盖）
+ * 网盘品牌图标：圆角方形渐变底 + 手绘 SVG 标识（17 个 Provider 全覆盖）
  * License: AGPL-3.0-or-later
  */
 import { useId } from "react";
@@ -150,6 +150,27 @@ const BRANDS: Record<string, Brand> = {
         <path d="M18.6 29.4a5.6 5.6 0 0 1 0-11.2h3.2" strokeWidth="2.8" />
         <path d="M29.4 18.2a5.6 5.6 0 0 1 0 11.2h-3.2" strokeWidth="2.8" />
         <path d="M19.6 24h8.8" strokeWidth="2.8" />
+      </g>
+    ),
+  },
+  gdrive: {
+    from: "#4285f4",
+    to: "#0b57d0",
+    glyph: (
+      <g>
+        <path d="M24 10.6 35.2 30.2H12.8L24 10.6z" fill="#fff" opacity="0.95" />
+        <path d="M17.4 34.6h13.2" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+        <path d="M20.4 30.2h7.2" fill="none" stroke="#0b57d0" strokeWidth="2" strokeLinecap="round" opacity="0.55" />
+      </g>
+    ),
+  },
+  onedrive: {
+    from: "#2b88d8",
+    to: "#005a9e",
+    glyph: (
+      <g fill="#fff">
+        <path d="M15.2 32.8c-3 0-5.2-2.1-5.2-4.8 0-2.5 1.9-4.5 4.4-4.8.6-4.2 4.1-7.4 8.4-7.4 3.9 0 7.2 2.6 8.2 6.2 3.4.3 6 3 6 6.4 0 2.5-1.4 4.4-4.2 4.4H15.2z" />
+        <path d="M29.4 27.4c1.2-1.5 1.8-3.3 1.8-5.2 2.3.4 4.1 2.3 4.1 4.7 0 1.9-1.3 3.3-3.4 3.3h-1.2" fill="#cfe8ff" opacity="0.75" />
       </g>
     ),
   },

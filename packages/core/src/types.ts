@@ -17,6 +17,8 @@ export type ProviderId =
   | "lanzou"
   | "ilanzou"
   | "guangya"
+  | "gdrive"
+  | "onedrive"
   | "direct"
   | "openlist"
   | "webdav";

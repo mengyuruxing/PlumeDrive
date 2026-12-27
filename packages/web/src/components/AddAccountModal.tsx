@@ -71,6 +71,7 @@ function methodLabel(m: AuthKind): string {
     case "oauth": return "网页登录";
     case "password": return "账号密码";
     case "token": return "Token";
+    case "none": return "免登录";
     default: return m;
   }
 }
@@ -127,6 +128,8 @@ export function AddAccountModal({ onConnected }: Props) {
 
   const meta: ProviderMeta | undefined = useMemo(() => providers.find((p) => p.id === providerId), [providers, providerId]);
   const isStructured = providerId === "openlist" || providerId === "webdav";
+  // 免登录网盘（Google Drive / OneDrive / 通用直链）：只解析公开分享，不需要也不应该让用户粘贴 Cookie
+  const isNoAuth = Boolean(meta && meta.authMethods.length === 1 && meta.authMethods[0] === "none");
 
   const stopQr = useCallback(() => {
     qrRunRef.current += 1;
@@ -139,13 +142,14 @@ export function AddAccountModal({ onConnected }: Props) {
   // 可用方式
   const availableTabs = useMemo<MethodTab[]>(() => {
     if (!meta) return ["cookie"];
+    if (isNoAuth) return [];
     if (isStructured) return ["cookie"];
     const list: MethodTab[] = [];
     if (meta.loginUrl) list.push("web");
     if (meta.supportsQr || meta.authMethods.includes("qr")) list.push("qr");
     list.push("cookie");
     return list;
-  }, [meta, isStructured]);
+  }, [meta, isStructured, isNoAuth]);
 
   const resetAll = useCallback(() => {
     stopQr();
@@ -658,7 +662,7 @@ export function AddAccountModal({ onConnected }: Props) {
                         </div>
                         <span className="pill sm" style={{ background: "rgba(255,255,255,0.2)", borderColor: "rgba(255,255,255,0.32)", color: "#fff" }}>
                           <ShieldCheck size={12} />
-                          官方页面登录
+                          {isNoAuth ? "免登录解析" : "官方页面登录"}
                         </span>
                       </div>
 
@@ -712,7 +716,7 @@ export function AddAccountModal({ onConnected }: Props) {
                         ) : (
                           <div style={{ fontSize: 13.5, fontWeight: 680, display: "flex", alignItems: "center", gap: 7 }}>
                             <KeyRound size={15} style={{ color: "var(--accent-1)" }} />
-                            {isStructured ? "填写连接信息" : "填写 Cookie / Token"}
+                            {isNoAuth ? "无需登录，直接解析分享链接" : isStructured ? "填写连接信息" : "填写 Cookie / Token"}
                           </div>
                         )}
                         {tab === "web" && (
@@ -731,6 +735,16 @@ export function AddAccountModal({ onConnected }: Props) {
 
                       {/* 登录方式内容 */}
                       <div className="login-box" style={{ minHeight: 208 }}>
+                        {isNoAuth ? (
+                          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 13, color: "var(--text-2)", lineHeight: 1.7 }}>
+                            <Globe size={17} style={{ flex: "none", marginTop: 2, color: "var(--accent-1)" }} />
+                            <span>
+                              <b style={{ color: "var(--text-1)" }}>{meta.name}</b> 的公开分享解析不需要登录账号，也不会保存任何凭证。
+                              <br />
+                              关闭本窗口后，直接把分享链接粘贴到「极速解析」即可查看文件并下载。
+                            </span>
+                          </div>
+                        ) : (
                         <AnimatePresence mode="wait">
                           {tab === "web" && (
                             <motion.div
@@ -1119,6 +1133,7 @@ export function AddAccountModal({ onConnected }: Props) {
                             </motion.div>
                           )}
                         </AnimatePresence>
+                        )}
                       </div>
 
                       {/* 错误提示 */}
@@ -1152,7 +1167,7 @@ export function AddAccountModal({ onConnected }: Props) {
                       </AnimatePresence>
 
                       {/* 底部提交（Cookie 方式；网页登录与扫码在各自面板内触发） */}
-                      {tab === "cookie" && (
+                      {tab === "cookie" && !isNoAuth && (
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
                           <div style={{ fontSize: 11.5, color: "var(--text-3)", display: "flex", alignItems: "center", gap: 5 }}>
                             <ShieldCheck size={13} />
