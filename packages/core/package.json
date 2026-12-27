@@ -15,14 +15,14 @@
     "@modelcontextprotocol/sdk": "1.32.3",
     "hono": "latest",
     "qrcode": "^1.5.4",
-    "undici": "^7.16.0",
+    "undici": "^8.14.1",
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.5",
     "tsx": "latest",
-    "typescript": "^5.9.0",
+    "typescript": "^7.1.2",
     "vitest": "latest"
   }
 }

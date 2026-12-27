@@ -20,15 +20,15 @@
     "dist": "node scripts/build-portable.mjs"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "pe-library": "0.4.1",
-    "resedit": "1.7.2",
+    "@types/node": "^26.6.12",
+    "pe-library": "2.0.3",
+    "resedit": "3.1.1",
     "tsx": "latest",
-    "typescript": "^5.9.0",
+    "typescript": "^7.1.2",
     "vitest": "latest"
   },
   "engines": {
-    "node": ">=22.14.0",
+    "node": ">=22.19.0",
     "pnpm": ">=10.26.0"
   }
 }
