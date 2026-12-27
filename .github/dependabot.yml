@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # pnpm workspace 只从根目录更新：根锁文件是唯一权威，避免在 packages/* 子目录重复运行更新任务。
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
