@@ -176,6 +176,14 @@ function qs(q?: Query): string {
   return parts.length ? `?${parts.join("&")}` : "";
 }
 
+/**
+ * 一键更新请求超时：与后端下载总预算对齐。
+ * 后端跨所有源的总下载预算为 45 分钟（updater.ts 的 APPLY_DOWNLOAD_TOTAL_BUDGET_MS），
+ * 加上元数据解析、解压与拉起替换脚本余量，后端最坏约 55 分钟（APPLY_MAX_BACKEND_DURATION_MS）内结束并返回明确结果；
+ * 前端设为 60 分钟（后端 55 分钟上限 + 5 分钟余量），确保慢网下不再出现前端先超时而后端仍在后台下载的情况。
+ */
+export const UPDATE_APPLY_TIMEOUT_MS = 60 * 60 * 1000;
+
 export const api = {
   base: resolveApiBase,
 
@@ -266,7 +274,7 @@ export const api = {
   updateStatus: () =>
     request<{ ok: boolean; updateInfo: UpdateInfo }>("GET", "/api/update/status", undefined, { timeoutMs: 8000 }),
   updateApply: () =>
-    request<UpdateApplyResult>("POST", "/api/update/apply", { confirmed: true }, { timeoutMs: 20 * 60 * 1000 }),
+    request<UpdateApplyResult>("POST", "/api/update/apply", { confirmed: true }, { timeoutMs: UPDATE_APPLY_TIMEOUT_MS }),
 
   // ── 加密备份 ────────────────────────────────────────────────
   backupExport: (passphrase: string) => request<{ data: string }>("POST", "/api/backup/export", { passphrase }, { timeoutMs: 45000 }),

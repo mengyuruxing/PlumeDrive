@@ -29,7 +29,7 @@ export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases
 export const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
 export const CHECK_CACHE_MS = 10 * 60 * 1000;
 /** 与根 package.json 同步的默认版本号（独立 core / CLI 未传入 appVersion 时使用） */
-export const DEFAULT_VERSION = "0.3.0";
+export const DEFAULT_VERSION = "0.3.1";
 
 // 内置实测可用的 GitHub 加速镜像前缀（2026-12 实测 gh-proxy.com / ghproxy.net 支持元数据与分片下载）；
 // 镜像只作为第三方传输通道，下载内容一律强校验可信 SHA-256，镜像本身不被信任。
@@ -39,6 +39,11 @@ const LOW_SPEED_BPS = 64 * 1024;
 const LOW_SPEED_GRACE_MS = 20000;
 const STALL_TIMEOUT_MS = 20000;
 const CONNECT_TIMEOUT_MS = 12000;
+// 慢网一键更新总预算（跨所有候选下载源共享，含 PowerShell 兜底）：合计下载最长 45 分钟。
+// 加上元数据解析（通常 <60 秒）与解压/替换脚本拉起余量，后端 apply() 最坏约 55 分钟内结束并返回明确结果；
+// 前端 api.ts 的 UPDATE_APPLY_TIMEOUT_MS（60 分钟）在此基础上再留 5 分钟余量，避免前端先超时而后端仍在后台下载。
+export const APPLY_DOWNLOAD_TOTAL_BUDGET_MS = 45 * 60 * 1000;
+export const APPLY_MAX_BACKEND_DURATION_MS = 55 * 60 * 1000;
 
 export type UpdateMode = "portable" | "installed" | "source" | "dev" | "unsupported";
 
@@ -142,6 +147,8 @@ export interface DownloadVerifiedOptions {
   stallMs?: number;
   minSpeedBps?: number;
   speedGraceMs?: number;
+  /** 跨所有候选下载源共享的总下载预算（毫秒），默认 APPLY_DOWNLOAD_TOTAL_BUDGET_MS（45 分钟） */
+  totalBudgetMs?: number;
   allowPowerShellFallback?: boolean;
 }
 
@@ -811,8 +818,8 @@ interface DownloadProgress {
 async function downloadStreamFromUrl(
   url: string,
   destFile: string,
-  { connectMs = CONNECT_TIMEOUT_MS, stallMs = STALL_TIMEOUT_MS, maxMs = 240000, totalHint = 0, minSpeedBps = 0, speedGraceMs = LOW_SPEED_GRACE_MS, onProgress, fetchImpl }: {
-    connectMs?: number; stallMs?: number; maxMs?: number; totalHint?: number; minSpeedBps?: number; speedGraceMs?: number;
+  { connectMs = CONNECT_TIMEOUT_MS, stallMs = STALL_TIMEOUT_MS, maxMs = 240000, totalHint = 0, minSpeedBps = 0, speedGraceMs = LOW_SPEED_GRACE_MS, budgetDeadlineMs = 0, onProgress, fetchImpl }: {
+    connectMs?: number; stallMs?: number; maxMs?: number; totalHint?: number; minSpeedBps?: number; speedGraceMs?: number; budgetDeadlineMs?: number;
     onProgress?: (p: DownloadProgress) => void; fetchImpl?: typeof fetch;
   } = {},
 ): Promise<{ path: string; size: number; totalBytes: number }> {
@@ -834,7 +841,12 @@ async function downloadStreamFromUrl(
   timer = setTimeout(() => abortWith(`连接超时（${Math.round(connectMs / 1000)} 秒未收到响应）`), connectMs);
   // 单源总时长上限：至少 maxMs；包较大时按最低 16KB/s 放宽，避免慢网正常下载被误杀（停滞 20 秒仍会立即换源）
   const sizeAwareMaxMs = totalHint > 0 ? Math.round((totalHint / (16 * 1024)) * 1000) + 60000 : 0;
-  const overallTimer = setTimeout(() => abortWith("单源下载总时长超限"), Math.min(45 * 60 * 1000, Math.max(maxMs, sizeAwareMaxMs)));
+  const naturalCapMs = Math.min(45 * 60 * 1000, Math.max(maxMs, sizeAwareMaxMs));
+  // 若指定了跨源总下载预算截止时间，单源时长不得超过剩余总预算
+  const remainingBudgetMs = budgetDeadlineMs > 0 ? budgetDeadlineMs - Date.now() : naturalCapMs;
+  const overallMs = Math.max(50, Math.min(naturalCapMs, remainingBudgetMs));
+  const overallLabel = budgetDeadlineMs > 0 && remainingBudgetMs < naturalCapMs ? "更新下载总时长预算已用尽" : "单源下载总时长超限";
+  const overallTimer = setTimeout(() => abortWith(overallLabel), overallMs);
   let writeStream: fs.WriteStream | null = null;
   let writeErr: Error | null = null;
   try {
@@ -900,6 +912,8 @@ async function downloadStreamFromUrl(
         if (!value || !value.length) continue;
         if (!firstByteAt) firstByteAt = lastChunkAt;
         received += value.length;
+        // 读取循环内按 300ms 节流实时上报进度（此前漏调导致下载全程卡在「正在连接…」0%）
+        flushProgress();
         if (!ws.write(Buffer.from(value))) {
           await new Promise<void>((resolve, reject) => {
             const onDrain = () => { ws.off("error", onError); resolve(); };
@@ -942,7 +956,7 @@ async function downloadStreamFromUrl(
 export async function downloadVerifiedAsset(
   asset: GitHubAsset,
   destFile: string,
-  { sha256 = "", onProgress, onDetail, mirrorPref = "auto", fetchImpl, probeImpl, probeTimeoutMs = 6000, stallMs = STALL_TIMEOUT_MS, minSpeedBps = LOW_SPEED_BPS, speedGraceMs = LOW_SPEED_GRACE_MS, allowPowerShellFallback = false }: DownloadVerifiedOptions = {},
+  { sha256 = "", onProgress, onDetail, mirrorPref = "auto", fetchImpl, probeImpl, probeTimeoutMs = 6000, stallMs = STALL_TIMEOUT_MS, minSpeedBps = LOW_SPEED_BPS, speedGraceMs = LOW_SPEED_GRACE_MS, totalBudgetMs = APPLY_DOWNLOAD_TOTAL_BUDGET_MS, allowPowerShellFallback = false }: DownloadVerifiedOptions = {},
 ): Promise<{ path: string; sha256: string; verified: true; mirrorUsed: string; attempts: number }> {
   const expected = String(sha256 || shaOfAsset(asset) || "").toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(expected)) {
@@ -955,8 +969,14 @@ export async function downloadVerifiedAsset(
     sorted.push({ url: canonical, label: "GitHub 官方直连（PowerShell 系统代理）", viaPowerShell: true });
   }
 
+  const budgetMs = Math.max(1000, Number(totalBudgetMs) || APPLY_DOWNLOAD_TOTAL_BUDGET_MS);
+  const budgetDeadlineMs = Date.now() + budgetMs;
   const failures: string[] = [];
   for (let i = 0; i < sorted.length; i++) {
+    if (budgetDeadlineMs - Date.now() <= 0) {
+      failures.push(`更新下载总时长预算（约 ${Math.round(budgetMs / 60000)} 分钟）已用尽，未再尝试后续下载源`);
+      break;
+    }
     const cand = sorted[i];
     const label = cand.label || "镜像源";
     const progressPrefix = `源 ${i + 1}/${sorted.length} · ${label}`;
@@ -964,7 +984,7 @@ export async function downloadVerifiedAsset(
       assertDownloadUrlAllowed(cand.url, mirrorPref);
       if (cand.viaPowerShell) {
         onProgress?.(`${progressPrefix}：正在通过系统代理下载…`);
-        const dl = await downloadViaPowerShell(cand.url, destFile);
+        const dl = await downloadViaPowerShell(cand.url, destFile, { budgetDeadlineMs });
         if (dl.size < 1024) throw new Error("下载文件过小，不是有效安装包");
         onProgress?.(`${progressPrefix}：正在校验 SHA-256…`);
         const actual = await sha256File(destFile);
@@ -978,7 +998,7 @@ export async function downloadVerifiedAsset(
       }
       onProgress?.(`${progressPrefix}：正在连接…`);
       const dl = await downloadStreamFromUrl(cand.url, destFile, {
-        fetchImpl, stallMs, totalHint: cand.probedTotal || Number(asset.size || 0),
+        fetchImpl, stallMs, totalHint: cand.probedTotal || Number(asset.size || 0), budgetDeadlineMs,
         // 还有后续备选源时才启用「持续低速换源」；最后一个源允许慢速跑完（仍受停滞/总时长上限约束）
         minSpeedBps: i < sorted.length - 1 ? minSpeedBps : 0, speedGraceMs,
         onProgress: (p) => {
@@ -1040,19 +1060,22 @@ async function fetchOfficialApiViaPowerShell({ timeoutMs = 15000 } = {}): Promis
   return JSON.parse(out.replace(/^\uFEFF/, "").trim());
 }
 
-async function downloadViaPowerShell(url: string, destFile: string, { timeoutMs = 30 * 60 * 1000 } = {}): Promise<{ path: string; size: number }> {
+async function downloadViaPowerShell(url: string, destFile: string, { timeoutMs = 30 * 60 * 1000, budgetDeadlineMs = 0 }: { timeoutMs?: number; budgetDeadlineMs?: number } = {}): Promise<{ path: string; size: number }> {
   const safeUrl = assertTrustedGitHubUrl(url);
   const part = `${destFile}.part`;
   fs.mkdirSync(path.dirname(destFile), { recursive: true });
   try { fs.rmSync(part, { force: true }); } catch { /* ignore */ }
+  const remainingBudget = budgetDeadlineMs > 0 ? budgetDeadlineMs - Date.now() : timeoutMs;
+  const effectiveTimeoutMs = Math.max(1000, Math.min(timeoutMs, remainingBudget));
+  const psTimeoutSec = Math.max(1, Math.min(900, Math.floor(effectiveTimeoutMs / 1000)));
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
     "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
-    "Invoke-WebRequest -Uri $env:PLUME_DL_URL -OutFile $env:PLUME_DL_OUT -UseBasicParsing -TimeoutSec 900 -Headers @{ 'User-Agent' = 'PlumeDrive-updater'; 'Accept' = 'application/octet-stream' } -ErrorAction Stop",
+    `Invoke-WebRequest -Uri $env:PLUME_DL_URL -OutFile $env:PLUME_DL_OUT -UseBasicParsing -TimeoutSec ${psTimeoutSec} -Headers @{ 'User-Agent' = 'PlumeDrive-updater'; 'Accept' = 'application/octet-stream' } -ErrorAction Stop`,
   ].join("\n");
   try {
-    runPowerShell(script, { timeoutMs, env: { PLUME_DL_URL: safeUrl, PLUME_DL_OUT: part } });
+    runPowerShell(script, { timeoutMs: effectiveTimeoutMs, env: { PLUME_DL_URL: safeUrl, PLUME_DL_OUT: part } });
     const size = fs.statSync(part).size;
     fs.renameSync(part, destFile);
     return { path: destFile, size };
