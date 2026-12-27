@@ -15,7 +15,7 @@
 | 123 云盘 | `pan123` | ✅ | ✅ | ✅ | ✅ | Token / Cookie |
 | 115 网盘 | `pan115` | ✅ | ✅ | ✅ | ✅ | Cookie |
 | 迅雷云盘 | `xunlei` | ✅ | ✅ | ✅ | ✅ | Cookie |
-| **天翼云盘（189）** | `aligo` | ✅ | ❌ | ✅ | ✅ | Cookie |
+| **天翼云盘（189）** | `aligo` | ✅ | ❌ | ✅ | 仅个人盘 | Cookie |
 | 中国移动云盘（139） | `c139` | ✅ | ✅ | ✅ | ✅ | Cookie |
 | 蓝奏云 | `lanzou` | ✅ | ❌ | ❌ | ✅ | 免登录 |
 | 蓝奏云优享版 | `ilanzou` | ✅ | ❌ | ❌ | ✅ | 免登录 |
@@ -48,14 +48,17 @@
 - 协议来源：`cloud.189.cn` 的开放接口（`getShareInfoByCodeV2.action`、`listShareDir.action`、`listFiles.action`、`getFileInfo.action`）。
 - 分享解析：`https://cloud.189.cn/web/share?code=xxxx` 与短链 `https://cloud.189.cn/t/xxxx` 都可识别。
   这里的 `code` 是分享主键，不是提取码；提取码走 `?pwd=` 或文案里的「提取码: xxxx」，提交时放在表单 `accessCode` 字段。
+- 个人盘：登录后可浏览目录并通过 `getFileInfo.action` 的顶层 `downloadUrl` 取直链（兼容 `fileDownloadUrl`，`//` 开头自动补 `https:`）；分享解析与目录请求在账号已登录时会携带 Cookie，支持需要登录的风控分享。
 - 已知限制：
-  - 天翼云盘的分享与个人盘直链都做了会话/防盗链校验，**未登录账号时通常只能浏览目录**，取直链会提示需要登录；
+  - 天翼云盘分享文件直接下载需要网页端会话/风控参数，当前**不支持分享直接下载**（`directLocalDownload: false`）：会给出「请先转存到自己网盘」的明确提示，不会错误调用个人盘接口；
+  - 个人盘取直链需要登录账号，未登录会提示先登录；
   - 一键转存需要额外的风控参数，暂未实现（`saveShare` 能力为 `false`，调用时会给出明确提示而不是静默失败）。
 
 ### 通用直链 `direct`
 
-- 解析任意 http(s) 链接：先 HEAD，被拒则用 `Range: bytes=0-2047` 探测，拿到真实文件名、总大小、是否支持 Range。
-- 安全边界：只接受 http/https；拒绝链接里携带 `user:pass@`；返回 `text/html` 时判定为网页而不是文件并给出提示。
+- 解析任意 http(s) 链接：先 HEAD，被拒则用 `Range: bytes=0-2047` 探测，拿到真实文件名、总大小、是否支持 Range；探测响应体采用流式读取，最多读取 2KB 后立即取消，不会把整个文件读进内存。
+- 安全边界：只接受 http/https；拒绝链接里携带 `user:pass@`；HEAD/GET 返回 `text/html`（或响应体实际是 HTML）都判定为网页而不是文件并给出提示；**默认拒绝本机 / 内网 / 链路本地 / 云元数据地址**并逐跳校验重定向，如确实需要下载 NAS 内网直链，可在「扩展与设置」开启「允许直链访问内网地址」（`AppSettings.allowPrivateDirect`）。
+- 协议保留：`http://` 直链不会被强制升级为 `https://`，纯 URL 的中文路径不会被截断。
 - 兜底规则：`/api/share/parse` 遇到「识别不出是哪家网盘、但确实是 http(s) 地址」的情况会自动走它，
   因此以前识别为 `direct`/`video`/`unknown` 的链接现在能真正解析出真实文件名与大小。
 - 下载阶段由原有下载引擎负责，直链能力（断点续传、多线程 Range）与之前一致。
@@ -69,6 +72,7 @@
   - 文件下载：`GET https://drive.usercontent.google.com/download?id=<fileId>&export=download&confirm=t`；
   - Google 原生文档：`docs.google.com/<document|spreadsheets|presentation>/d/<id>` 自动导出为 docx / xlsx / pptx。
 - 链接识别：`drive.google.com/file/d/...`、`drive.google.com/drive/folders/...`、`drive.google.com/open?id=...`、`docs.google.com/...`。
+- 错误边界：文件夹页面缺少 `_DRIVE_ivd`、JSON 损坏或条目格式完全不符时抛 `GDRIVE_PARSE_FAILED` 并提示可能改版/被反爬，只有合法的空数组才会返回空列表；`open?id=` 会先探测文件夹页面，避免把文件夹误判为单文件。
 - 能力：`parseShare` / `getDownloadLink` / `directLocalDownload` 为真，`saveShare` / `listOwnFiles` 为假。
 - 已知限制：只支持「知道链接的任何人」可查看的公开分享；私有或仅限组织内的链接会提示需要登录；
   大文件可能触发 Google 病毒扫描确认页；文件夹列表依赖页面内嵌数据，Google 改版时可能失效（会给出明确错误而不是假列表）。
@@ -89,9 +93,9 @@
 
 ## 三、测试方式
 
-- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts`，
+- 单元测试：`packages/core/tests/adapters.test.ts` 与 `packages/core/tests/intl-adapters.test.ts`（共 99 条，其中包含审查修复回归），
   用 mock `HttpClient` 覆盖请求路径、请求头、分页、提取码、错误码映射、链接识别与注册表。
-- 下载套件：`scripts/test-downloads-suite.cjs` 共包含 9 个新增网盘用例（本批新增 2 个国际网盘用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
+- 下载套件：`scripts/test-downloads-suite.cjs` 共 30 个隔离下载用例（含阿里云盘 / 天翼云盘 / Google Drive / OneDrive / 通用直链 10 个新增网盘用例），通过 `setHttpContext` 把阿里云盘 / 天翼云盘 /
   Google Drive / OneDrive 的公网 API 映射到本机 mock；其中 OneDrive 用例完整走通「短链解析 → 子目录 → 下载到本地 → SHA-256 校验」。
 - 全部测试用例使用合成数据（假 share_id、假 token、随机生成的二进制文件），**不需要也不允许使用真实账号**。
 - 依赖安装：`pnpm-workspace.yaml` 使用 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`

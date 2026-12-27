@@ -21,9 +21,14 @@
 
 ### 修复
 
+- **审查修复：阿里云盘账号接入与个人盘/转存**：`credentials()` 按 Cookie 键名区分 `refresh_token` / `access_token`，支持 Cookie 粘贴 `refresh_token=...`、裸 `refresh_token`、整段 token JSON 与结构化字段；桌面网页登录窗口为阿里云盘读取 `localStorage/sessionStorage.token` 整段 JSON 并作为 token 提交。`/v2/user/get` 的真实 `resource_drive_id` / `default_drive_id` 会被缓存，个人盘列表与取直链不再使用非法字符串 `"resource"`；转存默认目标 `0` / `/` / 空统一归一化为 `root`；`apiErrorCode` 不再把 HTTP 4xx/5xx 且无错误码的 JSON 当作成功，登录失效与限流/5xx 区分处理；token 缓存重试只清理当前账号；分享目录分页达上限时返回 `warnings`。
+- **审查修复：天翼云盘登录态与取直链**：`validateAccount` / `shareInfo` / `listShareDir` / `listAccountFiles` 先检查 HTTP 状态，业务成功必须显式 `res_code === 0`（校验还要求存在 `loginName` 等登录标识）；分享接口在账号已登录时携带 Cookie，支持需要登录的风控分享。个人盘下载读取顶层 `downloadUrl`（兼容 `fileDownloadUrl`、`fileInfo`），`//` 协议相对地址补全为 `https://` 并校验 http(s)；分享文件直接下载降级为不支持（`directLocalDownload: false`），给出「请先转存到自己网盘」的明确提示，不再错误调用个人盘接口。补充分享信息缓存 TTL 与容量上限。
+- **审查修复：通用直链安全与探测**：HEAD 返回 200 `text/html` 与 GET 返回 HTML（含未声明 Content-Type 时的响应体识别）都会判为网页而不是文件；GET Range 探测改为流式读取最多 2KB 后取消响应体（新增 `HttpClient` 的 `maxBytes` 与 `redirect: "manual"` 支持），不再把整个文件读进内存；默认拒绝本机/内网/链路本地/云元数据地址并逐跳校验重定向，需在「扩展与设置」显式开启「允许直链访问内网地址」（`AppSettings.allowPrivateDirect`）才放行 NAS 内网直链；修复 Host 头校验把 `localhost.evil.com` 误判为本地的问题。
+- **审查修复：链接识别与 Google Drive 边界**：所有网盘规则增加严格主机边界校验，默认只用 host + pathname 匹配（仅依赖 query/hash 的规则显式开启），普通链接查询串/路径中的网盘域名不再被误判；纯 URL 的中文路径不再被截断，http-only 直链保留原始协议；Google Drive 文件夹页面缺少 `_DRIVE_ivd`、JSON 损坏或条目格式全不符时抛 `GDRIVE_PARSE_FAILED` 而不是静默返回空目录（合法空数组仍正常返回空列表）；`open?id=` 链接先探测文件夹页面，避免 HEAD 返回 200 的 HTML/zip 把公开文件夹误判为单文件；OneDrive/天翼/阿里云盘分页达上限时返回 `warnings`。
+- **审查修复：错误处理与安全边界**：通用直链对未知主机/接口的测试 mock 一律拦截（不再回退真实公网请求）；跨网盘转存校验目标账号与分享 provider 一致；混合文本（magnet + http 直链）兜底按与 `cleanUrl` 对应的识别结果判断；前端离线识别补齐阿里云盘 / 天翼云盘 / Google Drive / OneDrive；预览列表顺序与后端一致；`saveShareToDrive` 返回适配器归一化后的 `targetDir`。
+- **构建与测试流程**：新增 `pnpm build:bundle`；`pnpm test:downloads` 自动先打包内核再运行，干净检出可直接跑；`package.json` 增加 `engines.pnpm >= 10.26`；README / CONTRIBUTING 的 pnpm 版本与测试数量同步更新。
 - **pnpm 12 构建脚本审批配置失效**：`pnpm-workspace.yaml` 里的旧 `onlyBuiltDependencies` 列表在 pnpm 12 不再生效，`pnpm install` / `pnpm check` 的依赖校验会报 `ERR_PNPM_IGNORED_BUILDS`（electron-winstaller、esbuild）。已改为 pnpm 12 的 `allowBuilds` 映射显式放行 `electron` / `esbuild` / `electron-winstaller`，现在 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 都可直接运行，无需 `--config.verify-deps-before-run=false`。
-- **单文件内核丢失所有动态加载的网盘适配器**（严重）：`scripts/bundle-core.mjs` 只用 esbuild 打包了入口，`import("./quark.js")` 这类适配器模块没被打进 `index.js`，从 bundle 启动时 `tryLoad` 全部静默失败，任何网盘都会提示「暂不支持的网盘类型」。现在用 `packages: "bundle"` 把适配器 chunk 一起打进单文件（`node:*` 内置模块仍保持 external），并补了端到端用例。
-- **下载套件测的是旧内核**：`scripts/test-downloads-suite.cjs` 只要发现 `release/` 里便携包的 `core-dist` 就优先用它（那是发布快照，源码改动后不会刷新），导致源码修复被「测不出来」。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
+- **单文件内核与下载套件测到旧内核**：实测 esbuild 0.28.2 默认构建已会把 `import("./quark.js")` 等适配器内联进单文件，`packages: "bundle"` 仅作为显式保险保留（避免后续 esbuild 配置改动导致适配器丢失）；此前源码修复「测不出来」的真正原因是 `scripts/test-downloads-suite.cjs` 优先使用了 `release/` 里的旧便携包快照。现在默认使用 `packages/core/dist-bundle`，只有显式设置 `PLUME_SUITE_USE_PORTABLE=1` 才使用便携包副本；bundle 缺失时直接报错退出。
 
 ### 可测试性
 
@@ -32,8 +37,8 @@
 ### 验证记录
 
 - `pnpm --filter @plumedrive/core typecheck`、`pnpm --filter @plumedrive/web typecheck`、`pnpm --filter @plumedrive/desktop typecheck` 通过。
-- `pnpm --filter @plumedrive/core test` 70/70（`tests/adapters.test.ts` 20 条 + `tests/intl-adapters.test.ts` 19 条 + 原有 31 条）。
-- `node scripts/bundle-core.mjs && node scripts/test-downloads-suite.cjs` 27/27（新增 7 条阿里云盘 / 天翼云盘 / 直链用例 + 2 条 Google Drive / OneDrive 用例）。
+- `pnpm --filter @plumedrive/core test` 99/99（审查修复新增 29 条回归：阿里云盘凭证/真实 drive_id/默认目录/HTTP 错误/分页，天翼登录态/取直链字段/分享 Cookie/分享下载提示，直链 HTML/流式探测/SSRF/重定向，链接误判与 URL 边界，Google Drive 解析失败/空目录/open?id=，OneDrive 分页告警）。
+- `pnpm test:downloads` 30/30（自动构建内核后运行；新增阿里云盘 Cookie 粘贴登录、天翼风控登录与分享下载提示、混合文本直链兜底等用例）。
 - `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test:downloads` 无需额外参数直接通过。
 - 全部测试数据为合成 mock，未使用任何真实账号、Cookie、Token 或用户数据。
 
