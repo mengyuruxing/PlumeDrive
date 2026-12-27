@@ -45,7 +45,7 @@ const COOKIE_PLACEHOLDER: Partial<Record<ProviderId, string>> = {
   lanzou: "phpdisk_info=...; yhAPPSESSID=...",
   ilanzou: "sso_token=...; PHPSESSID=...",
   guangya: "token=...; session=...; uid=...",
-  aliyun: "refresh_token=...（或整段 token JSON）",
+  aliyun: "refresh_token=...（也可直接粘贴裸 refresh_token 或整段 token JSON）",
   aligo: "COOKIE_LOGIN_USER=...; JSESSIONID=...",
 };
 

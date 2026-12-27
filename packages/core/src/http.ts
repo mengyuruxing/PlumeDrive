@@ -16,6 +16,10 @@ export interface HttpRequestOptions {
   proxy?: string;
   /** 429/503/网络抖动最大自动重试次数（默认 2，设 0 可关闭重试） */
   maxRetries?: number;
+  /** 重定向策略：默认 follow；需要逐跳校验目标地址时传 manual 并自行处理 3xx */
+  redirect?: "follow" | "manual";
+  /** 配合 responseType=arraybuffer 使用：最多读取这么多字节后主动取消响应体，避免整包读入内存 */
+  maxBytes?: number;
 }
 
 export interface HttpClientOptions {
@@ -93,7 +97,10 @@ export function getHttpContext(): HttpContext | undefined {
   return httpContext;
 }
 
-/** 在指定上下文内执行（异步期间生效，结束后自动恢复） */
+/**
+ * 在指定上下文内执行（异步期间生效，结束后自动恢复）。
+ * 注意：底层是模块级变量，仅用于测试注入，不支持并发隔离；生产并发场景不要依赖它。
+ */
 export async function runWithHttpContext<T>(ctx: HttpContext, fn: () => Promise<T>): Promise<T> {
   const prev = httpContext;
   httpContext = ctx;
@@ -150,14 +157,53 @@ export async function probeWithHttpContext(url: string, headers: Record<string, 
     return { status: resp.status, ok: resp.status >= 200 && resp.status < 300, url: resp.url || url, headers: h };
   };
   try {
-    return await attempt("HEAD", {});
+    const head = await attempt("HEAD", {});
+    if (head.status < 400) return head;
   } catch {
+    /* HEAD 被拒或网络异常，尝试 Range GET */
+  }
+  try {
+    return await attempt("GET", { Range: "bytes=0-0" });
+  } catch {
+    return null;
+  }
+}
+
+/** 流式读取响应体，最多 maxBytes 字节后取消，防止探测请求把整个大文件读进内存 */
+async function readResponseLimited(resp: Response, maxBytes: number): Promise<Uint8Array> {
+  const body = resp.body as ReadableStream<Uint8Array> | null;
+  if (!body || typeof body.getReader !== "function") {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    return buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      const remaining = maxBytes - total;
+      const slice = value.length > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.length;
+      if (slice.length < value.length) break;
+    }
+  } finally {
     try {
-      return await attempt("GET", { Range: "bytes=0-0" });
+      await reader.cancel();
     } catch {
-      return null;
+      /* 忽略取消异常 */
     }
   }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
 }
 
 interface PacerState {
@@ -266,6 +312,8 @@ export class HttpClient {
       timeoutMs = 30000,
       responseType = "auto",
       proxy,
+      redirect = "follow",
+      maxBytes,
     } = opts;
 
     const maxRetries = Math.max(0, Math.min(8, opts.maxRetries ?? this.opts.maxRetries ?? 2));
@@ -297,7 +345,7 @@ export class HttpClient {
           headers,
           body: body as never,
           ...(dispatcher ? { dispatcher } : {}),
-          redirect: "follow",
+          redirect,
           signal: combineSignals(timeoutMs, ctxNow?.signal),
         } as never);
 
@@ -309,7 +357,7 @@ export class HttpClient {
 
         let data: unknown;
         if (responseType === "arraybuffer") {
-          data = await resp.arrayBuffer();
+          data = maxBytes && maxBytes > 0 ? await readResponseLimited(resp, maxBytes) : await resp.arrayBuffer();
         } else {
           const text = await resp.text();
           if (responseType === "text") {

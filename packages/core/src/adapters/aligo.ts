@@ -42,14 +42,20 @@ function messageForCode(code: string, fallback: string): string {
   if (/ShareLinkExpired|Expired/i.test(c)) return "分享链接已过期。";
   if (/ShareLinkCancelled|Cancelled|ForbiddenFileInTheShareLink/i.test(c)) return "分享已被取消或内容被屏蔽。";
   if (/ShareLinkTokenInvalid|InvalidShareToken/i.test(c)) return "分享令牌无效或过期，请重新解析分享链接。";
-  if (/AccessTokenInvalid|TokenExpired|InvalidParameter\.AccessToken|need_login|UserNotLogin/i.test(c)) {
+  if (/AccessTokenInvalid|TokenExpired|InvalidParameter\.AccessToken|InvalidParameter\.RefreshToken|need_login|UserNotLogin|HTTP_401|HTTP_403/i.test(c)) {
     return "阿里云盘登录态无效或已过期，请重新登录阿里云盘账号（或更新 refresh_token）。";
   }
+  if (/InvalidParameter\.DriveId|InvalidDriveId/i.test(c)) return "阿里云盘存储空间 ID 无效，请重新登录账号后再试。";
   if (/ShareLinkNumberLimit/i.test(c)) return "该分享访问次数已达上限，请稍后再试。";
-  if (/TooManyRequests|Throttling/i.test(c)) return "阿里云盘请求过于频繁，已触发限流，请稍后重试。";
+  if (/TooManyRequests|Throttling|HTTP_429/i.test(c)) return "阿里云盘请求过于频繁，已触发限流，请稍后重试。";
   if (/Forbidden|NoPermission|ShareLinkForbidden/i.test(c)) return "分享者未开放在线查看或下载权限。";
   if (/PasswordWrong|SharePwdWrong|IncorrectPassword/i.test(c)) return "提取码错误，请核对后重试。";
   return fallback;
+}
+
+/** 只有「令牌失效 / 需要重新登录」类错误才应清空 token 缓存并让账号标记为过期，限流/5xx 等瞬时错误不能误伤 */
+function isTokenInvalidCode(code: string): boolean {
+  return /AccessTokenInvalid|TokenExpired|InvalidParameter\.AccessToken|InvalidParameter\.RefreshToken|need_login|UserNotLogin|HTTP_401|HTTP_403/i.test(String(code || ""));
 }
 
 /**
@@ -62,14 +68,29 @@ function apiErrorCode(json: any, httpStatus: number): string | null {
   if (!json || typeof json !== "object") {
     return httpStatus >= 400 ? `HTTP_${httpStatus}` : null;
   }
-  const code = json.code !== undefined && json.code !== null ? String(json.code) : "";
-  if (code === "" || code === "0" || code === "200" || code === "OK" || code === "success") return null;
-  if (/^\d+$/.test(code)) {
-    const n = Number(code);
-    if (n === 0 || n === 200) return null;
-    return httpStatus >= 400 ? code : code;
+  const rawCode = json.code;
+  const hasCode = rawCode !== undefined && rawCode !== null && String(rawCode) !== "";
+  const code = hasCode ? String(rawCode) : "";
+  const successCode = !hasCode || code === "0" || code === "200" || code === "OK" || code === "success";
+  if (successCode) {
+    // JSON 没有错误码但 HTTP 状态是 4xx/5xx（网关/代理错误页等）绝不能当作成功
+    return httpStatus >= 400 ? `HTTP_${httpStatus}` : null;
   }
   return code;
+}
+
+/** 阿里云盘根目录 ID 是 "root"；全应用默认转存目标为 "0" / "/" / 空，需要统一归一化 */
+export function normalizeAliyunTargetDir(targetDir?: string): string {
+  const t = String(targetDir || "").trim();
+  if (!t || t === "0" || t === "/" || t === "root" || t === "__root__") return "root";
+  return t;
+}
+
+const ALIYUN_SHARE_HOSTS = ["aliyundrive.com", "alipan.com", "aliyundrive.cn", "alipan.cn"];
+
+export function isAliyunShareHost(hostname: string): boolean {
+  const host = String(hostname || "").toLowerCase();
+  return ALIYUN_SHARE_HOSTS.some((h) => host === h || host.endsWith("." + h));
 }
 
 function parseTime(text: unknown): number | undefined {
@@ -124,6 +145,8 @@ export class AliyunAdapter implements NetdiskAdapter {
 
   /** 同一 token 的 access_token 与刷新结果在进程内共享（避免每个文件都刷新一次） */
   private tokenCache = new Map<string, { accessToken: string; expiresAt: number }>();
+  /** 账号 drive_id 缓存（来自 /v2/user/get），避免个人盘列表/下载误用不存在的 "resource" */
+  private driveCache = new Map<string, { defaultDriveId: string; resourceDriveId: string; ts: number }>();
 
   private staticHeaders(extra: Record<string, string> = {}): Record<string, string> {
     return {
@@ -136,50 +159,104 @@ export class AliyunAdapter implements NetdiskAdapter {
     };
   }
 
-  /** 从账号里取出 refresh_token / access_token / Cookie */
+  /**
+   * 从账号里取出 refresh_token / access_token / Cookie。
+   * 兼容所有常见粘贴方式：
+   *  - 结构化字段 refreshToken / refresh_token / accessToken / access_token / token；
+   *  - secret.token 为整段 token JSON（网页登录 localStorage 抓取）；
+   *  - Cookie 字段是 refresh_token=xxx / access_token=xxx / token=xxx；
+   *  - Cookie 字段直接是整段 token JSON、裸 refresh_token（非 JWT）或裸 access_token（JWT）。
+   */
   private credentials(ctx: AdapterContext): { refreshToken: string; accessToken: string; cookie: string } {
     const s = ctx.account?.secret || {};
-    const cookie = (s.cookie || "").trim();
-    const cookieToken = (() => {
-      const m = /(?:^|;\s*)(?:token|TOKEN|access_token|refresh_token)=([^;]+)/.exec(cookie);
-      if (!m) return "";
-      try {
-        return decodeURIComponent(m[1]);
-      } catch {
-        return m[1];
-      }
-    })();
-    // 用户可能把整段 token JSON（{ refresh_token, access_token }）粘到 accessToken / token 字段
-    const rawToken = (s.refreshToken || s.refresh_token || s.accessToken || s.token || "").trim();
+    const cookie = String(s.cookie || "").trim();
     let refreshToken = "";
     let accessToken = "";
+    const setRefresh = (v: unknown) => {
+      const t = String(v ?? "").trim();
+      if (t && !refreshToken) refreshToken = t;
+    };
+    const setAccess = (v: unknown) => {
+      const t = String(v ?? "").trim();
+      if (t && !accessToken) accessToken = t;
+    };
+    const looksJwt = (v: string) => /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.trim());
     const tryParseJson = (text: string): boolean => {
-      const t = text.trim();
+      const t = String(text || "").trim();
       if (!t.startsWith("{")) return false;
       try {
         const j = JSON.parse(t);
-        refreshToken = String(j.refresh_token || j.refreshToken || "").trim();
-        accessToken = String(j.access_token || j.accessToken || "").trim();
-        return Boolean(refreshToken || accessToken);
+        if (!j || typeof j !== "object") return false;
+        const rt = String(j.refresh_token || j.refreshToken || "").trim();
+        const at = String(j.access_token || j.accessToken || "").trim();
+        if (!rt && !at) return false;
+        if (rt) setRefresh(rt);
+        if (at) setAccess(at);
+        return true;
       } catch {
         return false;
       }
     };
-    if (rawToken && !tryParseJson(rawToken)) {
-      if (s.refreshToken || s.refresh_token) refreshToken = rawToken;
-      else accessToken = rawToken;
-    }
-    if (!refreshToken && !accessToken && cookieToken) {
-      if (!tryParseJson(cookieToken)) accessToken = cookieToken;
+    const ingestValue = (raw: string, hint: "refresh" | "access" | "auto") => {
+      const val = String(raw || "").trim();
+      if (!val) return;
+      if (tryParseJson(val)) return;
+      let decoded = val;
+      try {
+        decoded = decodeURIComponent(val);
+      } catch {
+        /* 保留原值 */
+      }
+      if (tryParseJson(decoded)) return;
+      const bare = decoded.replace(/^Bearer\s+/i, "").trim();
+      if (!bare) return;
+      if (hint === "refresh") setRefresh(bare);
+      else if (hint === "access") setAccess(bare);
+      else if (looksJwt(bare)) setAccess(bare);
+      else setRefresh(bare);
+    };
+
+    if (s.refreshToken) ingestValue(s.refreshToken, "refresh");
+    if (s.refresh_token) ingestValue(s.refresh_token, "refresh");
+    if (s.accessToken) ingestValue(s.accessToken, "access");
+    if (s.access_token) ingestValue(s.access_token, "access");
+    if (s.token) ingestValue(s.token, "auto");
+
+    if (cookie && !refreshToken && !accessToken) {
+      if (!tryParseJson(cookie)) {
+        let matchedPair = false;
+        for (const part of cookie.split(";")) {
+          const idx = part.indexOf("=");
+          if (idx <= 0) continue;
+          const key = part.slice(0, idx).trim().toLowerCase();
+          const val = part.slice(idx + 1).trim();
+          if (!val) continue;
+          if (key === "refresh_token" || key === "refreshtoken") {
+            matchedPair = true;
+            ingestValue(val, "refresh");
+          } else if (key === "access_token" || key === "accesstoken" || key === "token" || key === "authorization") {
+            matchedPair = true;
+            ingestValue(val, "access");
+          }
+        }
+        if (!matchedPair) ingestValue(cookie, "auto");
+      }
     }
     return { refreshToken, accessToken, cookie };
+  }
+
+  private tokenCacheKey(ctx: AdapterContext): string {
+    const { refreshToken, accessToken } = this.credentials(ctx);
+    if (refreshToken) return `rt:${refreshToken.slice(-16)}`;
+    if (accessToken) return `at:${accessToken.slice(-16)}`;
+    return "none";
   }
 
   /** 用 refresh_token 换 access_token（每进程缓存到过期前 5 分钟） */
   private async accessToken(ctx: AdapterContext): Promise<string> {
     const { refreshToken, accessToken } = this.credentials(ctx);
     if (refreshToken) {
-      const key = `rt:${refreshToken.slice(-16)}`;
+      const key = this.tokenCacheKey(ctx);
       const cached = this.tokenCache.get(key);
       if (cached && cached.expiresAt > Date.now()) return cached.accessToken;
       const res = await ctx.http.request<any>(`${API_BASE}/v2/account/token`, {
@@ -209,13 +286,56 @@ export class AliyunAdapter implements NetdiskAdapter {
     try {
       return await fn(token);
     } catch (e) {
-      // access_token 过期时强制清缓存重试一次
+      // access_token 过期时只清当前账号的 token 缓存并重试一次（不误伤其它账号）
       if (!retried && e instanceof AdapterError && e.code === "AUTH_REQUIRED") {
-        for (const [k] of this.tokenCache) this.tokenCache.delete(k);
+        this.tokenCache.delete(this.tokenCacheKey(ctx));
         return this.withAccessToken(ctx, fn, true);
       }
       throw e;
     }
+  }
+
+  /** 调用 /v2/user/get 读取用户信息；区分登录失效与限流/服务端等瞬时错误 */
+  private async fetchUserInfo(ctx: AdapterContext, token: string): Promise<any> {
+    const res = await ctx.http.request<any>(`${API_BASE}/v2/user/get`, {
+      method: "POST",
+      headers: this.staticHeaders({ Authorization: `Bearer ${token}`, "X-Canary": CANARY }),
+      body: "{}",
+      timeoutMs: 20000,
+      responseType: "json",
+    });
+    const err = apiErrorCode(res.data, res.status);
+    if (err) {
+      if (isTokenInvalidCode(err)) throw new AdapterError("AUTH_REQUIRED", messageForCode(err, "账号信息读取失败"));
+      throw new AdapterError("ALIYUN_API_ERROR", messageForCode(err, "读取阿里云盘账号信息失败"));
+    }
+    return res.data;
+  }
+
+  /** 读取并缓存真实 drive_id：resource_drive_id 对应网页「全部文件」，default_drive_id 用于转存目标 */
+  private async getDriveInfo(ctx: AdapterContext, token: string): Promise<{ defaultDriveId: string; resourceDriveId: string }> {
+    const key = this.tokenCacheKey(ctx);
+    const cached = this.driveCache.get(key);
+    if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+      return { defaultDriveId: cached.defaultDriveId, resourceDriveId: cached.resourceDriveId };
+    }
+    const info = await this.fetchUserInfo(ctx, token);
+    return this.cacheDriveInfo(ctx, info);
+  }
+
+  private cacheDriveInfo(ctx: AdapterContext, info: any): { defaultDriveId: string; resourceDriveId: string } {
+    const defaultDriveId = String(info?.default_drive_id || info?.defaultDriveId || "").trim();
+    const resourceDriveId = String(info?.resource_drive_id || info?.resourceDriveId || "").trim() || defaultDriveId;
+    const resolvedDefault = defaultDriveId || resourceDriveId;
+    if (!resolvedDefault) {
+      throw new AdapterError("ALIYUN_NO_DRIVE", "无法确定阿里云盘默认存储空间（drive_id 为空），请重新登录账号后再试。");
+    }
+    this.driveCache.set(this.tokenCacheKey(ctx), {
+      defaultDriveId: resolvedDefault,
+      resourceDriveId: resourceDriveId || resolvedDefault,
+      ts: Date.now(),
+    });
+    return { defaultDriveId: resolvedDefault, resourceDriveId: resourceDriveId || resolvedDefault };
   }
 
   async validateAccount(ctx: AdapterContext) {
@@ -229,18 +349,20 @@ export class AliyunAdapter implements NetdiskAdapter {
       };
     }
     try {
-      const info = await this.withAccessToken(ctx, async (token) => {
-        const res = await ctx.http.request<any>(`${API_BASE}/v2/user/get`, {
-          method: "POST",
-          headers: this.staticHeaders({ Authorization: `Bearer ${token}`, "X-Canary": CANARY }),
-          body: "{}",
-          timeoutMs: 20000,
-          responseType: "json",
-        });
-        const err = apiErrorCode(res.data, res.status);
-        if (err) throw new AdapterError("AUTH_REQUIRED", messageForCode(err, "账号信息读取失败"));
-        return res.data;
-      });
+      const info = await this.withAccessToken(ctx, (token) => this.fetchUserInfo(ctx, token));
+      const hasIdentity = Boolean(
+        String(info?.nick_name || info?.nickname || info?.user_name || info?.name || "").trim() ||
+        info?.default_drive_id || info?.resource_drive_id || info?.user_id || info?.member_id,
+      );
+      if (!hasIdentity) {
+        return { ok: false, message: "阿里云盘返回了空账号信息，请确认登录凭证有效后重试。" };
+      }
+      // 校验通过时顺手缓存 drive_id，供后续个人盘列表/下载直接使用
+      try {
+        this.cacheDriveInfo(ctx, info);
+      } catch {
+        /* 没有 drive_id 时延迟到具体操作再报错 */
+      }
       const nickname = String(info?.nick_name || info?.nickname || info?.user_name || info?.name || "").trim();
       return {
         ok: true,
@@ -255,17 +377,19 @@ export class AliyunAdapter implements NetdiskAdapter {
   /** 从分享链接里取 share_id（4~64 位字母数字） */
   shareKeyFromUrl(url: string): string {
     const raw = String(url || "").trim();
+    let u: URL;
     try {
-      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-      const m = /\/s\/([A-Za-z0-9_-]+)/.exec(u.pathname);
-      if (m) return m[1];
-      const q = u.searchParams.get("share_id") || u.searchParams.get("shareId");
-      if (q) return q.trim();
+      u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
     } catch {
-      /* 落到正则兜底 */
+      throw new AdapterError("INVALID_URL", "阿里云盘分享链接格式不正确。");
     }
-    const m = /\/s\/([A-Za-z0-9_-]{4,64})/.exec(raw);
+    if (!isAliyunShareHost(u.hostname)) {
+      throw new AdapterError("INVALID_URL", "这不是阿里云盘分享链接（仅支持 alipan.com / aliyundrive.com）。");
+    }
+    const m = /\/s\/([A-Za-z0-9_-]+)/.exec(u.pathname);
     if (m) return m[1];
+    const q = u.searchParams.get("share_id") || u.searchParams.get("shareId");
+    if (q && /^[A-Za-z0-9_-]{4,64}$/.test(q.trim())) return q.trim();
     throw new AdapterError("INVALID_URL", "无法从链接中识别阿里云盘分享 ID，链接应形如 https://www.alipan.com/s/xxxxxxxx。");
   }
 
@@ -361,17 +485,27 @@ export class AliyunAdapter implements NetdiskAdapter {
     return { items, nextMarker: String(res.data?.next_marker || ""), driveId: String(res.data?.drive_id || "") };
   }
 
-  /** 一次性拉完某个目录的全部分页 */
-  private async listShareAll(ctx: AdapterContext, shareKey: string, shareToken: string, parentFileId: string): Promise<any[]> {
+  /** 一次性拉完某个目录的全部分页；达到页数上限时标记 truncated 供上层提示 */
+  private async listShareAll(
+    ctx: AdapterContext,
+    shareKey: string,
+    shareToken: string,
+    parentFileId: string,
+  ): Promise<{ items: any[]; truncated: boolean; driveId: string }> {
     const out: any[] = [];
     let marker = "";
-    for (let page = 0; page < 30; page++) {
-      const { items, nextMarker } = await this.listSharePage(ctx, shareKey, shareToken, parentFileId, marker || undefined);
+    let driveId = "";
+    let truncated = false;
+    const MAX_PAGES = 30;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const { items, nextMarker, driveId: pageDriveId } = await this.listSharePage(ctx, shareKey, shareToken, parentFileId, marker || undefined);
+      if (!driveId && pageDriveId) driveId = pageDriveId;
       out.push(...items);
       if (!nextMarker || items.length === 0) break;
+      if (page === MAX_PAGES - 1) truncated = true;
       marker = nextMarker;
     }
-    return out;
+    return { items: out, truncated, driveId };
   }
 
   private mapItem(item: any, parentId: string, provider: string): RemoteFile {
@@ -415,7 +549,7 @@ export class AliyunAdapter implements NetdiskAdapter {
     const owner = String(info?.creator_name || "").trim() || undefined;
 
     const { shareToken, expiresAt } = await this.shareToken(ctx, shareKey, passcode);
-    const rawItems = await this.listShareAll(ctx, shareKey, shareToken, "root");
+    const { items: rawItems, truncated, driveId: listDriveId } = await this.listShareAll(ctx, shareKey, shareToken, "root");
     const items = this.normalizeShareRoot(rawItems);
     const files = items.map((it) => this.mapItem(it, "root", this.meta.id));
 
@@ -426,13 +560,19 @@ export class AliyunAdapter implements NetdiskAdapter {
       raw: {
         shareToken,
         shareTokenExpiresAt: expiresAt,
-        driveId: String(info?.drive_id || rawItems[0]?.drive_id || ""),
+        driveId: String(info?.drive_id || listDriveId || rawItems[0]?.drive_id || ""),
         title,
         owner: owner || "",
         pwd: passcode,
       },
     };
-    return { context, title, ...(owner ? { owner } : {}), files };
+    return {
+      context,
+      title,
+      ...(owner ? { owner } : {}),
+      files,
+      ...(truncated ? { warnings: ["分享目录超过 3000 项，仅展示前 3000 项，剩余内容请在网盘网页端查看。"] } : {}),
+    };
   }
 
   /** 分享令牌可能过期：过期前自动用原提取码重新换取 */
@@ -450,7 +590,7 @@ export class AliyunAdapter implements NetdiskAdapter {
   async listShareChildren(ctx: AdapterContext, context: ShareContext, folderId?: string): Promise<RemoteFile[]> {
     const shareToken = await this.ensureShareToken(ctx, context);
     const parent = folderId && folderId !== "root" ? folderId : "root";
-    const items = await this.listShareAll(ctx, context.shareKey, shareToken, parent);
+    const { items } = await this.listShareAll(ctx, context.shareKey, shareToken, parent);
     return this.normalizeShareRoot(items).map((it) => this.mapItem(it, parent, this.meta.id));
   }
 
@@ -525,30 +665,19 @@ export class AliyunAdapter implements NetdiskAdapter {
     items: RemoteFile[],
     targetDir: string,
   ): Promise<SaveShareResult> {
-    await this.accessToken(ctx);
+    const toDir = normalizeAliyunTargetDir(targetDir);
     if (!items.length) {
-      return { ok: true, savedCount: 0, targetDir: targetDir || "root", message: "没有需要转存的文件。" };
+      return { ok: true, savedCount: 0, targetDir: toDir, message: "没有需要转存的文件。" };
     }
     const shareToken = await this.ensureShareToken(ctx, context);
-    const toDir = (targetDir || "root").trim() || "root";
     const rawDrive = String(context.raw.driveId || "");
 
     let savedCount = 0;
     const failures: string[] = [];
     await this.withAccessToken(ctx, async (token) => {
-      // 目标盘 ID 需要从用户自己的账号里取（转存要求 to_drive_id）
-      let toDriveId = "";
-      const driveRes = await ctx.http.request<any>(`${API_BASE}/v2/user/get`, {
-        method: "POST",
-        headers: this.staticHeaders({ Authorization: `Bearer ${token}`, "X-Canary": CANARY }),
-        body: "{}",
-        timeoutMs: 20000,
-        responseType: "json",
-      });
-      const driveErr = apiErrorCode(driveRes.data, driveRes.status);
-      if (driveErr) throw new AdapterError("AUTH_REQUIRED", messageForCode(driveErr, "读取阿里云盘账号信息失败"));
-      toDriveId = String(driveRes.data?.default_drive_id || driveRes.data?.resource_drive_id || "");
-      if (!toDriveId) throw new AdapterError("ALIYUN_NO_DRIVE", "无法确定阿里云盘默认存储空间，暂时无法转存。");
+      // 目标盘 ID 需要从用户自己的账号里取（转存要求 to_drive_id）；优先用缓存的真实 drive_id
+      const driveInfo = await this.getDriveInfo(ctx, token);
+      const toDriveId = driveInfo.defaultDriveId || driveInfo.resourceDriveId;
 
       for (const item of items) {
         const body: Record<string, unknown> = {
@@ -559,15 +688,22 @@ export class AliyunAdapter implements NetdiskAdapter {
           auto_rename: true,
         };
         if (rawDrive) body.share_drive_id = rawDrive;
-        const res = await ctx.http.request<any>(`${API_BASE}/v2/file/copy`, {
-          method: "POST",
-          headers: this.staticHeaders({ Authorization: `Bearer ${token}`, "X-Canary": CANARY, "x-share-token": shareToken }),
-          body: JSON.stringify(body),
-          timeoutMs: 25000,
-          responseType: "json",
-        });
+        let res: Awaited<ReturnType<typeof ctx.http.request<any>>>;
+        try {
+          res = await ctx.http.request<any>(`${API_BASE}/v2/file/copy`, {
+            method: "POST",
+            headers: this.staticHeaders({ Authorization: `Bearer ${token}`, "X-Canary": CANARY, "x-share-token": shareToken }),
+            body: JSON.stringify(body),
+            timeoutMs: 25000,
+            responseType: "json",
+          });
+        } catch {
+          failures.push(`${item.name}：网络异常，请稍后重试`);
+          continue;
+        }
         const err = apiErrorCode(res.data, res.status);
         if (err) {
+          if (isTokenInvalidCode(err)) throw new AdapterError("AUTH_REQUIRED", messageForCode(err, "阿里云盘登录态已失效"));
           failures.push(`${item.name}：${messageForCode(err, "转存失败")}`);
           continue;
         }
@@ -627,12 +763,18 @@ export class AliyunAdapter implements NetdiskAdapter {
     const parentFileId = (pathOrFolderId || "").trim();
     const folderId = !parentFileId || parentFileId === "/" || parentFileId === "0" ? "root" : parentFileId;
     return this.withAccessToken(ctx, async (token) => {
-      const driveId = String(ctx.account?.extra?.driveId || "resource");
+      const driveInfo = await this.getDriveInfo(ctx, token);
+      const driveId = String(ctx.account?.extra?.driveId || driveInfo.resourceDriveId || driveInfo.defaultDriveId);
+      if (!driveId) throw new AdapterError("ALIYUN_NO_DRIVE", "无法确定阿里云盘存储空间 ID，请重新登录账号后再试。");
       const files: RemoteFile[] = [];
       let marker = "";
       for (let page = 0; page < 30; page++) {
         const res = await this.listDrivePage(ctx, token, driveId, folderId, marker || undefined);
-        for (const it of res.items) files.push(this.mapItem(it, folderId, this.meta.id));
+        for (const it of res.items) {
+          const mapped = this.mapItem(it, folderId, this.meta.id);
+          if (!mapped.meta?.driveId) mapped.meta = { ...(mapped.meta || {}), driveId };
+          files.push(mapped);
+        }
         if (!res.nextMarker || res.items.length === 0) break;
         marker = res.nextMarker;
       }
@@ -642,10 +784,13 @@ export class AliyunAdapter implements NetdiskAdapter {
 
   async getAccountFileDownloadLinks(ctx: AdapterContext, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
     return this.withAccessToken(ctx, async (token) => {
+      const driveInfo = await this.getDriveInfo(ctx, token);
+      const fallbackDriveId = String(ctx.account?.extra?.driveId || driveInfo.resourceDriveId || driveInfo.defaultDriveId);
       const out: DownloadLinkInfo[] = [];
       for (const item of items) {
         if (item.isDir) continue;
-        const driveId = String(item.meta?.driveId || ctx.account?.extra?.driveId || "resource");
+        const driveId = String(item.meta?.driveId || fallbackDriveId);
+        if (!driveId) throw new AdapterError("ALIYUN_NO_DRIVE", "无法确定阿里云盘存储空间 ID，请重新登录账号后再试。");
         const res = await ctx.http.request<any>(`${API_BASE}/v2/file/get_download_url`, {
           method: "POST",
           headers: this.staticHeaders({ Authorization: `Bearer ${token}`, "X-Canary": CANARY }),

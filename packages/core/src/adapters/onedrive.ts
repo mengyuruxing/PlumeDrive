@@ -191,12 +191,12 @@ export class OneDriveAdapter implements NetdiskAdapter {
     };
   }
 
-  /** 分页拉取某个目录的全部子项 */
+  /** 分页拉取某个目录的全部子项；达到页数上限时标记 truncated 供上层提示 */
   private async fetchChildren(
     ctx: AdapterContext,
     raw: Record<string, unknown>,
     parentId: string,
-  ): Promise<RemoteFile[]> {
+  ): Promise<{ files: RemoteFile[]; truncated: boolean }> {
     const driveId = String(raw.driveId || "");
     const shareId = String(raw.shareId || "");
     let next: string | null = null;
@@ -205,9 +205,11 @@ export class OneDriveAdapter implements NetdiskAdapter {
     } else if (shareId) {
       next = `${GRAPH_BASE}/shares/${shareId}/driveItem/children?$top=${PAGE_SIZE}`;
     }
-    if (!next) return [];
+    if (!next) return { files: [], truncated: false };
     const out: RemoteFile[] = [];
-    for (let page = 0; page < 20 && next; page++) {
+    let truncated = false;
+    const MAX_PAGES = 20;
+    for (let page = 0; page < MAX_PAGES && next; page++) {
       const data = await this.graphGet(ctx, next);
       const items: any[] = Array.isArray(data?.value) ? data.value : [];
       for (const it of items) {
@@ -216,8 +218,9 @@ export class OneDriveAdapter implements NetdiskAdapter {
       }
       const link = data?.["@odata.nextLink"];
       next = typeof link === "string" && link ? link : null;
+      if (page === MAX_PAGES - 1 && next) truncated = true;
     }
-    return out;
+    return { files: out, truncated };
   }
 
   async parseShare(ctx: AdapterContext, url: string, _pwd?: string) {
@@ -243,10 +246,13 @@ export class OneDriveAdapter implements NetdiskAdapter {
     };
 
     let files: RemoteFile[];
+    let warnings: string[] | undefined;
     if (rootIsFile) {
       files = [this.mapItem(root, "root")];
     } else {
-      files = await this.fetchChildren(ctx, raw, rootId);
+      const page = await this.fetchChildren(ctx, raw, rootId);
+      files = page.files;
+      if (page.truncated) warnings = ["OneDrive 目录超过 4000 项，仅展示前 4000 项，剩余内容请在网盘网页端查看。"];
     }
 
     const context: Omit<ShareContext, "accountId"> = {
@@ -254,14 +260,15 @@ export class OneDriveAdapter implements NetdiskAdapter {
       shareKey: shareId,
       raw,
     };
-    return { context, title, ...(owner ? { owner } : {}), files };
+    return { context, title, ...(owner ? { owner } : {}), files, ...(warnings ? { warnings } : {}) };
   }
 
   async listShareChildren(ctx: AdapterContext, context: ShareContext, folderId?: string): Promise<RemoteFile[]> {
     const rootId = String(context.raw.rootItemId || "");
     const parent = folderId && folderId !== "root" ? folderId : rootId;
     if (!parent) return [];
-    return this.fetchChildren(ctx, context.raw, parent);
+    const page = await this.fetchChildren(ctx, context.raw, parent);
+    return page.files;
   }
 
   async getShareDownloadLinks(_ctx: AdapterContext, context: ShareContext, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {

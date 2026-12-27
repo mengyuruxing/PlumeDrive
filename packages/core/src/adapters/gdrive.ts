@@ -154,23 +154,32 @@ export function extractDriveIvdRaw(html: string): string | null {
   return null;
 }
 
-/** 解析文件夹页面内嵌的 `_DRIVE_ivd` 数据，返回原始条目数组（解析失败返回 []） */
-export function extractDriveFolderEntries(html: string): any[] {
+/**
+ * 解析文件夹页面内嵌的 `_DRIVE_ivd` 数据。
+ * 区分「合法空数组」（ok=true, entries=[]）与「页面缺少/无法解析该变量」（ok=false）：
+ * 后者通常意味着 Google 改版、反爬页、配额页或需要登录，调用方必须报错而不是静默返回空目录。
+ */
+export function parseDriveFolderEntries(html: string): { ok: boolean; entries: any[] } {
   const raw = extractDriveIvdRaw(html);
-  if (!raw) return [];
+  if (raw === null) return { ok: false, entries: [] };
   const decoded = unescapeJsString(raw);
   try {
     const parsed = JSON.parse(decoded);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? { ok: true, entries: parsed } : { ok: false, entries: [] };
   } catch {
     // 某些页面会二次转义（\\xHH 残留在 JSON 字符串里），再解一次
     try {
       const parsed = JSON.parse(decoded.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))));
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed) ? { ok: true, entries: parsed } : { ok: false, entries: [] };
     } catch {
-      return [];
+      return { ok: false, entries: [] };
     }
   }
+}
+
+/** 解析文件夹页面内嵌的 `_DRIVE_ivd` 数据，返回原始条目数组（解析失败返回 []；需要区分空目录与解析失败请用 parseDriveFolderEntries） */
+export function extractDriveFolderEntries(html: string): any[] {
+  return parseDriveFolderEntries(html).entries;
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -307,10 +316,23 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
     if (/accounts\.google\.com\/(?:ServiceLogin|signin)|Sign in\s*-\s*Google Accounts/i.test(html)) {
       throw new AdapterError("SHARE_FORBIDDEN", "该 Google Drive 分享未公开（需要登录 Google 账号）或链接已失效。");
     }
-    const entries = extractDriveFolderEntries(html);
+    const parsed = parseDriveFolderEntries(html);
+    if (!parsed.ok) {
+      throw new AdapterError(
+        "GDRIVE_PARSE_FAILED",
+        "Google Drive 文件夹页面结构无法识别（可能被反爬/需要登录，或 Google 页面改版导致内嵌数据缺失），已中止解析而不是返回空目录。",
+      );
+    }
+    const entries = parsed.entries;
     const files = entries
       .map((entry) => mapDriveEntry(entry, folderId, this.meta.id))
       .filter((f): f is RemoteFile => Boolean(f));
+    if (entries.length > 0 && files.length === 0) {
+      throw new AdapterError(
+        "GDRIVE_PARSE_FAILED",
+        "Google Drive 文件夹返回的条目格式与预期不符（Google 页面可能已改版），已中止解析而不是返回空目录。",
+      );
+    }
     const title = extractDriveTitle(html, `Google Drive 文件夹 ${folderId}`);
     return { title, files };
   }
@@ -426,7 +448,32 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
       };
     }
 
-    // 单文件：open?id= 这类链接若实际是文件夹，再回退按文件夹解析
+    // open?id= 这类链接无法从路径判断是文件还是文件夹：先按文件夹页面探测，失败再按单文件处理，
+    // 避免把公开文件夹（其下载端点可能返回 200 的 HTML 警告页或 zip）误判成单个文件。
+    if (ref.ambiguous) {
+      try {
+        const page = await this.fetchFolder(ctx, ref.id);
+        return {
+          context: {
+            provider: "gdrive",
+            shareKey: ref.id,
+            raw: { kind: "folder", folderId: ref.id, title: page.title },
+          } as Omit<ShareContext, "accountId">,
+          title: page.title,
+          files: page.files,
+        };
+      } catch (e) {
+        if (
+          !(e instanceof AdapterError) ||
+          (e.code !== "SHARE_NOT_FOUND" && e.code !== "SHARE_FORBIDDEN" && e.code !== "GDRIVE_PARSE_FAILED" && e.code !== "GDRIVE_HTTP_ERROR")
+        ) {
+          throw e;
+        }
+        // 不是文件夹（或文件夹页面不可用），继续按单文件解析
+      }
+    }
+
+    // 单文件
     try {
       const info = await this.probeFile(ctx, ref.id);
       const file: RemoteFile = {
@@ -449,18 +496,7 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
         files: [file],
       };
     } catch (e) {
-      if (!ref.ambiguous || !(e instanceof AdapterError)) throw e;
-      if (e.code !== "SHARE_NOT_FOUND" && e.code !== "SHARE_FORBIDDEN") throw e;
-      const page = await this.fetchFolder(ctx, ref.id);
-      return {
-        context: {
-          provider: "gdrive",
-          shareKey: ref.id,
-          raw: { kind: "folder", folderId: ref.id, title: page.title },
-        } as Omit<ShareContext, "accountId">,
-        title: page.title,
-        files: page.files,
-      };
+      throw e;
     }
   }
 

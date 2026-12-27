@@ -25,6 +25,7 @@ export function ToolsPage() {
   const [chunkMb, setChunkMb] = useState(settings.chunkSizeMb);
   const [timeoutSec, setTimeoutSec] = useState(settings.timeoutSeconds);
   const [proxy, setProxy] = useState(settings.proxy || "");
+  const [allowPrivate, setAllowPrivate] = useState(settings.allowPrivateDirect === true);
 
   const [davHost, setDavHost] = useState(settings.webdav.host);
   const [davPort, setDavPort] = useState(settings.webdav.port);
@@ -38,6 +39,7 @@ export function ToolsPage() {
     setChunkMb(settings.chunkSizeMb);
     setTimeoutSec(settings.timeoutSeconds);
     setProxy(settings.proxy || "");
+    setAllowPrivate(settings.allowPrivateDirect === true);
     setDavHost(settings.webdav.host);
     setDavPort(settings.webdav.port);
     setDavUser(settings.webdav.username);
@@ -55,7 +57,7 @@ export function ToolsPage() {
   };
 
   const saveEngine = () => {
-    void saveSettings({ downloadDir: dlDir.trim(), threadCount: threads, maxConcurrentTasks: concurrency, chunkSizeMb: chunkMb, timeoutSeconds: timeoutSec, proxy: proxy.trim() });
+    void saveSettings({ downloadDir: dlDir.trim(), threadCount: threads, maxConcurrentTasks: concurrency, chunkSizeMb: chunkMb, timeoutSeconds: timeoutSec, proxy: proxy.trim(), allowPrivateDirect: allowPrivate });
   };
 
   const saveDavConfig = async () => {
@@ -99,6 +101,13 @@ export function ToolsPage() {
           <div className="field mt-2">
             <label className="field-label">HTTP / HTTPS 代理（可选）</label>
             <input className="input" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="http://127.0.0.1:7890（留空为直连）" />
+          </div>
+          <div className="flex items-center justify-between mt-3 gap-3">
+            <div>
+              <div className="field-label">允许直链访问内网地址（NAS / 本机）</div>
+              <div className="text-xs text-3 mt-1">默认关闭：直链解析与下载会拒绝 127.0.0.1、局域网与云元数据地址，避免被滥用探测内网；仅在确实要下载内网直链时开启。</div>
+            </div>
+            <Toggle checked={allowPrivate} onChange={setAllowPrivate} />
           </div>
           <button className="btn btn-primary mt-4" onClick={saveEngine}>保存下载设置</button>
         </GlassCard>

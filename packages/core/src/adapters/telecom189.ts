@@ -92,40 +92,61 @@ export class Telecom189Adapter implements NetdiskAdapter {
       saveShare: false,
       listOwnFiles: true,
       getDownloadLink: true,
-      directLocalDownload: true,
+      // 分享文件下载需要天翼云盘网页端会话/风控参数，当前仅实现个人盘取直链，因此不声称支持分享直接下载
+      directLocalDownload: false,
       offlineDownload: false,
       search: false,
     },
-    description: "天翼云盘（中国电信 189）分享解析与目录浏览：分享码即链接里的 code= 参数，支持 4 位提取码",
+    description: "天翼云盘（中国电信 189）分享解析与目录浏览（分享码即链接里的 code= 参数，支持 4 位提取码）；登录后可浏览个人盘并取直链下载",
     tips: [
       "解析分享无需登录：粘贴 https://cloud.189.cn/web/share?code=xxxx 形式的链接。",
       "带提取码的分享把 4 位提取码一起粘贴（分享文案里的「提取码: xxxx」会被自动识别）。",
+      "分享文件目前仅支持浏览目录，不直接下载；请先在天翼云盘网页端转存到自己网盘，再添加账号后从「网盘文件」下载。",
       "浏览自己的网盘或下载个人盘文件时，在账号中心添加天翼云盘账号（登录网页后复制整段 Cookie）。",
     ],
-    riskNote: "天翼云盘对分享与个人盘直链有较强的会话/防盗链校验：未登录时通常只能浏览目录、拿不到下载地址；一键转存暂未支持。",
+    riskNote: "天翼云盘对分享下载有较强的会话/风控校验：当前支持分享目录浏览与个人盘登录下载，分享文件直接下载与一键转存暂未支持。",
   };
 
   /** 分享信息缓存：同一 shareCode 反复解析时少发一次请求 */
   private infoCache = new Map<string, { data: any; ts: number }>();
+  private static readonly INFO_CACHE_TTL_MS = 10 * 60 * 1000;
+  private static readonly INFO_CACHE_MAX = 50;
+
+  private rememberShareInfo(code: string, data: any): void {
+    const now = Date.now();
+    for (const [k, v] of this.infoCache) {
+      if (now - v.ts > Telecom189Adapter.INFO_CACHE_TTL_MS) this.infoCache.delete(k);
+    }
+    if (this.infoCache.size >= Telecom189Adapter.INFO_CACHE_MAX) {
+      const oldest = Array.from(this.infoCache.entries()).sort((a, b) => a[1].ts - b[1].ts)[0];
+      if (oldest) this.infoCache.delete(oldest[0]);
+    }
+    this.infoCache.set(code, { data, ts: now });
+  }
 
   shareCodeFromUrl(url: string): string {
     const raw = String(url || "").trim();
+    let u: URL;
     try {
-      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-      const code = (u.searchParams.get("code") || "").trim();
-      if (code) return code;
-      const m = /\/t\/([A-Za-z0-9_-]+)/.exec(u.pathname);
-      if (m) return m[1];
+      u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
     } catch {
-      /* 落到正则兜底 */
+      throw new AdapterError("INVALID_URL", "天翼云盘分享链接格式不正确。");
     }
-    const m = /[?&]code=([A-Za-z0-9_-]+)/.exec(raw) || /cloud\.189\.cn\/t\/([A-Za-z0-9_-]+)/.exec(raw);
+    if (u.hostname.toLowerCase() !== "cloud.189.cn" && !u.hostname.toLowerCase().endsWith(".cloud.189.cn")) {
+      throw new AdapterError("INVALID_URL", "这不是天翼云盘分享链接（仅支持 cloud.189.cn）。");
+    }
+    const code = (u.searchParams.get("code") || "").trim();
+    if (code) return code;
+    const m = /\/t\/([A-Za-z0-9_-]+)/.exec(u.pathname);
     if (m) return m[1];
     throw new AdapterError("INVALID_URL", "无法从链接中识别天翼云盘分享码，链接应形如 https://cloud.189.cn/web/share?code=xxxx。");
   }
 
   async validateAccount(ctx: AdapterContext) {
-    const cookie = requireCookie(ctx.account);
+    const cookie = String(ctx.account?.secret.cookie || "").trim();
+    if (!cookie) {
+      return { ok: false, message: "未填写天翼云盘 Cookie，请先在账号中心添加或重新登录账号。" };
+    }
     if (!cookieValue(cookie, "COOKIE_LOGIN_USER") && !cookieValue(cookie, "JSESSIONID")) {
       return {
         ok: false,
@@ -139,35 +160,55 @@ export class Telecom189Adapter implements NetdiskAdapter {
         responseType: "json",
       });
       const json: any = res.data;
-      if (json && typeof json === "object" && (json.res_code === 0 || json.res_code === undefined)) {
-        const u = json.userInfo || json;
-        const nickname = String(u?.nickName || u?.userName || u?.loginName || "").trim();
-        return { ok: true, ...(nickname ? { nickname } : {}) };
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, message: "天翼云盘登录态无效或已过期，请重新登录账号。" };
       }
-      return { ok: false, message: messageFor(String(json?.res_message || ""), "天翼云盘登录态校验失败") };
+      if (res.status >= 400) {
+        return { ok: false, message: `天翼云盘登录态校验失败（HTTP ${res.status}）。` };
+      }
+      if (!json || typeof json !== "object" || Number(json.res_code) !== 0) {
+        const text = String(json?.res_message || json?.errorMsg || json?.message || json?.errorCode || "");
+        return { ok: false, message: messageFor(text, "天翼云盘登录态校验失败") };
+      }
+      const u = json.userInfo || json;
+      const identity = String(u?.loginName || u?.userId || u?.userName || u?.nickName || "").trim();
+      if (!identity) {
+        return { ok: false, message: "天翼云盘返回的账号信息缺少登录标识，Cookie 可能无效或已过期。" };
+      }
+      const nickname = String(u?.nickName || u?.userName || u?.loginName || "").trim();
+      return { ok: true, ...(nickname ? { nickname } : {}) };
     } catch {
       return { ok: false, message: "天翼云盘登录态校验请求失败，请稍后重试。" };
     }
   }
 
-  private async shareInfo(ctx: AdapterContext, code: string): Promise<any> {    const cached = this.infoCache.get(code);
-    if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.data;
+  private async shareInfo(ctx: AdapterContext, code: string): Promise<any> {
+    const cached = this.infoCache.get(code);
+    if (cached && Date.now() - cached.ts < Telecom189Adapter.INFO_CACHE_TTL_MS) return cached.data;
+    const cookie = String(ctx.account?.secret.cookie || "").trim();
     let res: Awaited<ReturnType<typeof ctx.http.request<any>>>;
     try {
       res = await ctx.http.request<any>(
         `${SITE}/api/open/share/getShareInfoByCodeV2.action?shareCode=${encodeURIComponent(code)}`,
-        { headers: baseHeaders(), timeoutMs: 20000, responseType: "json" },
+        { headers: baseHeaders(cookie || undefined), timeoutMs: 20000, responseType: "json" },
       );
     } catch {
       throw new AdapterError("TELECOM_NETWORK_ERROR", "请求天翼云盘分享信息失败，请检查网络连接后重试。");
     }
+    const earlyErrText = String(res.data?.res_message || res.data?.errorMsg || res.data?.message || res.data?.errorCode || "");
+    if (res.status === 401 || res.status === 403 || (res.status === 400 && /登录|未登录|token|session|会话|登录失效/i.test(earlyErrText))) {
+      throw new AdapterError("AUTH_REQUIRED", "天翼云盘分享需要登录后查看，请先添加天翼云盘账号后重试。");
+    }
+    if (res.status >= 400) {
+      throw new AdapterError("TELECOM_HTTP_ERROR", `请求天翼云盘分享信息失败（HTTP ${res.status}）。`);
+    }
     const json: any = res.data;
-    // 分享码在 data.shareId 里；顶层 res_code !== 0 视为业务失败
-    if (!json || typeof json !== "object" || (json.res_code !== undefined && Number(json.res_code) !== 0)) {
-      const text = String(json?.res_message || json?.errorMsg || json?.message || "");
+    // 业务成功必须显式 res_code === 0；缺失 res_code 视为异常响应，不能静默当成成功
+    if (!json || typeof json !== "object" || Number(json.res_code) !== 0) {
+      const text = String(json?.res_message || json?.errorMsg || json?.message || json?.errorCode || "");
       throw new AdapterError("TELECOM_SHARE_NOT_FOUND", messageFor(text, "读取天翼云盘分享信息失败"));
     }
-    this.infoCache.set(code, { data: json, ts: Date.now() });
+    this.rememberShareInfo(code, json);
     return json;
   }
 
@@ -179,6 +220,7 @@ export class Telecom189Adapter implements NetdiskAdapter {
     passcode: string,
     page: number,
   ): Promise<{ items: any[]; total: number }> {
+    const cookie = String(ctx.account?.secret.cookie || "").trim();
     const form = new URLSearchParams({
       [SHARE_ID]: shareId,
       fileId: fileId || "-11",
@@ -192,7 +234,7 @@ export class Telecom189Adapter implements NetdiskAdapter {
     try {
       res = await ctx.http.request<any>(`${SITE}/api/open/share/listShareDir.action`, {
         method: "POST",
-        headers: { ...baseHeaders(), "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        headers: { ...baseHeaders(cookie || undefined), "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
         body: form.toString(),
         timeoutMs: 25000,
         responseType: "json",
@@ -200,14 +242,21 @@ export class Telecom189Adapter implements NetdiskAdapter {
     } catch {
       throw new AdapterError("TELECOM_NETWORK_ERROR", "请求天翼云盘分享目录失败，请检查网络连接后重试。");
     }
+    const earlyErrText = String(res.data?.res_message || res.data?.errorMsg || res.data?.message || res.data?.errorCode || "");
+    if (res.status === 401 || res.status === 403 || (res.status === 400 && /登录|未登录|token|session|会话|登录失效/i.test(earlyErrText))) {
+      throw new AdapterError("AUTH_REQUIRED", "天翼云盘分享需要登录后查看，请先添加天翼云盘账号后重试。");
+    }
+    if (res.status >= 400) {
+      throw new AdapterError("TELECOM_HTTP_ERROR", `请求天翼云盘分享目录失败（HTTP ${res.status}）。`);
+    }
     const json: any = res.data;
-    if (json && typeof json === "object" && (json.res_code === 0 || json.res_code === undefined)) {
+    if (json && typeof json === "object" && Number(json.res_code) === 0) {
       const list: any[] = Array.isArray(json.fileListAO?.fileList) ? json.fileListAO.fileList : [];
       const folders: any[] = Array.isArray(json.fileListAO?.folderList) ? json.fileListAO.folderList : [];
       const total = Number(json.fileListAO?.count || list.length + folders.length) || 0;
       return { items: [...folders, ...list], total };
     }
-    const text = String(json?.res_message || json?.errorMsg || json?.message || "");
+    const text = String(json?.res_message || json?.errorMsg || json?.message || json?.errorCode || "");
     // 天翼云盘对「缺提取码 / 提取码错误」有文案与 res_code 两套提示，这里都归到提取码错误，
     // 由调用方根据「本次是否带了提取码」区分「需要提取码」和「提取码错误」。
     if (/提取码|提取碼|访问码|訪問碼|密码|口令|accessCode|passcode/i.test(text) || /accessCode/i.test(String(json?.error || ""))) {
@@ -216,14 +265,22 @@ export class Telecom189Adapter implements NetdiskAdapter {
     throw new AdapterError("TELECOM_LIST_FAIL", messageFor(text, "读取天翼云盘分享目录失败"));
   }
 
-  private async listShareAll(ctx: AdapterContext, shareId: string, parentId: string, passcode: string): Promise<any[]> {
+  private async listShareAll(
+    ctx: AdapterContext,
+    shareId: string,
+    parentId: string,
+    passcode: string,
+  ): Promise<{ items: any[]; truncated: boolean }> {
     const out: any[] = [];
-    for (let page = 1; page <= 30; page++) {
+    let truncated = false;
+    const MAX_PAGES = 30;
+    for (let page = 1; page <= MAX_PAGES; page++) {
       const { items, total } = await this.listShareDir(ctx, shareId, parentId, passcode, page);
       out.push(...items);
       if (items.length === 0 || out.length >= total) break;
+      if (page === MAX_PAGES) truncated = true;
     }
-    return out;
+    return { items: out, truncated };
   }
 
   private mapItem(item: any, parentId: string, provider: string): RemoteFile {
@@ -242,6 +299,7 @@ export class Telecom189Adapter implements NetdiskAdapter {
         isFolder: isDir ? 1 : 0,
         icon: item?.icon,
         fileMd5: item?.fileMd5,
+        ...(typeof item?.downloadUrl === "string" && item.downloadUrl ? { downloadUrl: item.downloadUrl } : {}),
       },
     };
   }
@@ -256,7 +314,7 @@ export class Telecom189Adapter implements NetdiskAdapter {
     }
     const owner = String(info?.shareUser || info?.userName || "").trim() || undefined;
     const title = String(info?.fileName || info?.shareName || "").trim() || `天翼云盘分享-${code}`;
-    const items = await this.listShareAll(ctx, shareId, "-11", passcode);
+    const { items, truncated } = await this.listShareAll(ctx, shareId, "-11", passcode);
     const files = items.map((it) => this.mapItem(it, "root", this.meta.id));
     const context: Omit<ShareContext, "accountId"> = {
       provider: "aligo",
@@ -264,43 +322,87 @@ export class Telecom189Adapter implements NetdiskAdapter {
       ...(passcode ? { pwd: passcode } : {}),
       raw: { shareId, shareCode: code, pwd: passcode, title, owner: owner || "" },
     };
-    return { context, title, ...(owner ? { owner } : {}), files };
+    return {
+      context,
+      title,
+      ...(owner ? { owner } : {}),
+      files,
+      ...(truncated ? { warnings: ["分享目录超过 1800 项，仅展示前 1800 项，剩余内容请在网盘网页端查看。"] } : {}),
+    };
   }
 
   async listShareChildren(ctx: AdapterContext, context: ShareContext, folderId?: string): Promise<RemoteFile[]> {
     const shareId = String(context.raw.shareId || "");
     const passcode = String(context.pwd || context.raw.pwd || "");
     const parent = folderId && folderId !== "root" ? folderId : "-11";
-    const items = await this.listShareAll(ctx, shareId, parent, passcode);
+    const { items } = await this.listShareAll(ctx, shareId, parent, passcode);
     return items.map((it) => this.mapItem(it, parent, this.meta.id));
   }
 
-  /** 取直链：仅对用户自己的网盘有效（getFileInfo 需要登录态） */
+  /** 取个人盘文件直链：读取 getFileInfo.action 的顶层 downloadUrl（兼容 fileDownloadUrl 等旧字段）并补全协议 */
   private async fileDownloadUrl(ctx: AdapterContext, fileId: string): Promise<string> {
-    const cookie = String(ctx.account?.secret.cookie || context_cookie(ctx));
+    const cookie = String(ctx.account?.secret.cookie || "").trim();
     if (!cookie) {
       throw new AdapterError(
         "AUTH_REQUIRED",
-        "天翼云盘分享直链需要登录账号（官方对分享下载做了会话校验），请先在账号中心添加天翼云盘账号后重试。",
+        "天翼云盘个人盘取直链需要登录账号，请先在账号中心添加天翼云盘账号后重试。",
       );
     }
-    const res = await ctx.http.request<any>(
-      `${SITE}/api/portal/getFileInfo.action?fileId=${encodeURIComponent(fileId)}&dt=3`,
-      { headers: { ...baseHeaders(cookie), "X-Requested-With": "XMLHttpRequest" }, timeoutMs: 25000, responseType: "json" },
-    );
+    let res: Awaited<ReturnType<typeof ctx.http.request<any>>>;
+    try {
+      res = await ctx.http.request<any>(
+        `${SITE}/api/portal/getFileInfo.action?fileId=${encodeURIComponent(fileId)}&dt=3`,
+        { headers: { ...baseHeaders(cookie), "X-Requested-With": "XMLHttpRequest" }, timeoutMs: 25000, responseType: "json" },
+      );
+    } catch {
+      throw new AdapterError("TELECOM_NETWORK_ERROR", "请求天翼云盘下载地址失败，请检查网络连接后重试。");
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new AdapterError("AUTH_REQUIRED", "天翼云盘登录态无效或已过期，请重新登录账号。");
+    }
+    if (res.status >= 400) {
+      throw new AdapterError("TELECOM_HTTP_ERROR", `请求天翼云盘下载地址失败（HTTP ${res.status}）。`);
+    }
     const json: any = res.data;
-    const url = String(json?.fileDownloadUrl || json?.fileInfo?.fileDownloadUrl || "").trim();
+    if (json && typeof json === "object" && json.res_code !== undefined && Number(json.res_code) !== 0) {
+      const msg = String(json.res_message || json.errorMsg || json.message || "");
+      if (/登录|未登录|token|session/i.test(msg)) throw new AdapterError("AUTH_REQUIRED", messageFor(msg, "天翼云盘登录态无效"));
+      throw new AdapterError("TELECOM_DOWNLOAD_FAIL", messageFor(msg, "天翼云盘取直链失败"));
+    }
+    let url = String(
+      json?.downloadUrl ||
+      json?.fileDownloadUrl ||
+      json?.fileInfo?.downloadUrl ||
+      json?.fileInfo?.fileDownloadUrl ||
+      "",
+    ).trim();
+    if (url) url = url.replace(/&amp;/g, "&");
+    if (url.startsWith("//")) url = `https:${url}`;
+    else if (/^http:\/\//i.test(url)) url = url.replace(/^http:/i, "https:");
     if (!url) {
-      throw new AdapterError("TELECOM_NO_DOWNLOAD_URL", messageFor(String(json?.res_message || ""), "天翼云盘未返回下载地址"));
+      throw new AdapterError("TELECOM_NO_DOWNLOAD_URL", messageFor(String(json?.res_message || json?.errorMsg || ""), "天翼云盘未返回下载地址"));
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      throw new AdapterError("TELECOM_BAD_DOWNLOAD_URL", "天翼云盘返回的下载地址不是有效的 http(s) 链接。");
     }
     return url;
   }
 
   async getShareDownloadLinks(ctx: AdapterContext, context: ShareContext, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
+    // 天翼云盘分享文件直接下载需要网页端会话/风控参数，当前适配器未实现；
+    // 仅当分享目录接口本身返回了 downloadUrl 时才可用，否则给出明确指引而不是拿个人盘接口硬取。
     const out: DownloadLinkInfo[] = [];
     for (const item of items) {
       if (item.isDir) continue;
-      const url = await this.fileDownloadUrl(ctx, String(item.meta?.fileId || item.id));
+      let url = String(item.meta?.downloadUrl || "").trim();
+      if (url.startsWith("//")) url = `https:${url}`;
+      else if (/^http:\/\//i.test(url)) url = url.replace(/^http:/i, "https:");
+      if (!url || !/^https?:\/\//i.test(url)) {
+        throw new AdapterError(
+          "TELECOM_SHARE_DOWNLOAD_UNSUPPORTED",
+          `天翼云盘分享文件「${item.name}」暂不支持直接下载（官方分享下载需要网页端会话/风控参数）：请先在天翼云盘网页端转存到自己的网盘，再添加账号后从「网盘文件」下载。`,
+        );
+      }
       out.push({
         url,
         fileName: item.name,
@@ -332,8 +434,14 @@ export class Telecom189Adapter implements NetdiskAdapter {
           `&orderBy=filename&desc=false&iconOption=1&accessToken=&familyId=`,
         { headers: baseHeaders(cookie), timeoutMs: 25000, responseType: "json" },
       );
+      if (res.status === 401 || res.status === 403) {
+        throw new AdapterError("AUTH_REQUIRED", "天翼云盘登录态无效或已过期，请重新登录账号。");
+      }
+      if (res.status >= 400) {
+        throw new AdapterError("TELECOM_HTTP_ERROR", `读取天翼云盘目录失败（HTTP ${res.status}）。`);
+      }
       const json: any = res.data;
-      if (!json || typeof json !== "object" || (json.res_code !== undefined && Number(json.res_code) !== 0)) {
+      if (!json || typeof json !== "object" || Number(json.res_code) !== 0) {
         throw new AdapterError("TELECOM_LIST_FAIL", messageFor(String(json?.res_message || ""), "读取天翼云盘目录失败"));
       }
       const list: any[] = Array.isArray(json.fileListAO?.fileList) ? json.fileListAO.fileList : [];
@@ -363,9 +471,4 @@ export class Telecom189Adapter implements NetdiskAdapter {
     }
     return out;
   }
-}
-
-/** 分享上下文里可能带着解析时的 Cookie（部分分享需要） */
-function context_cookie(ctx: AdapterContext): string {
-  return ctx.account?.secret.cookie || "";
 }

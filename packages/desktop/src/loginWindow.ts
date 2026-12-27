@@ -142,6 +142,47 @@ function hasEnoughLoginCookies(params: LoginSessionParams, col: CollectedCookies
  */
 async function attachLocalStorageToken(win: BrowserWindow | null | undefined, provider: string, col: CollectedCookies): Promise<CollectedCookies> {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return col;
+  if (provider === "aliyun") {
+    // 阿里云盘网页端把整段登录 token JSON（refresh_token / access_token）存在 localStorage.token
+    // （未勾选「记住登录」时在 sessionStorage.token），不在 Cookie 里；抓到后交给后端存为 secret.token。
+    try {
+      const rawToken = await win.webContents.executeJavaScript(`(() => {
+        try {
+          const read = (store) => {
+            try {
+              return store.getItem('token') || store.getItem('TOKEN') || '';
+            } catch (_) { return ''; }
+          };
+          let raw = read(localStorage) || read(sessionStorage);
+          if (!raw) {
+            for (const store of [localStorage, sessionStorage]) {
+              try {
+                for (let i = 0; i < store.length; i++) {
+                  const v = store.getItem(store.key(i)) || '';
+                  if (v.includes('refresh_token')) { raw = v; break; }
+                }
+              } catch (_) {}
+              if (raw) break;
+            }
+          }
+          if (!raw) return '';
+          try {
+            const j = JSON.parse(raw);
+            if (j && (j.refresh_token || j.access_token)) return JSON.stringify(j);
+          } catch (_) {}
+          return raw;
+        } catch (_) { return ''; }
+      })()`, true);
+      if (typeof rawToken === "string" && rawToken.trim().length > 20) {
+        col.token = rawToken.trim();
+        col.hasSuccess = true;
+        col.successSig = JSON.stringify({ t: col.token.slice(-24), base: col.successSig });
+      }
+    } catch {
+      /* 页面跳转中执行失败则忽略，下一轮再试 */
+    }
+    return col;
+  }
   if (provider !== "pan123") return col;
   try {
     const token = await win.webContents.executeJavaScript(`(() => {
@@ -545,7 +586,7 @@ function runLoginSession(params: LoginSessionParams): Promise<LoginSessionResult
         finishTimeout();
         return;
       }
-      if (params.cookieSuccessKeys.length === 0 && params.provider !== "pan123") return; // 123 同时监听 localStorage token
+      if (params.cookieSuccessKeys.length === 0 && params.provider !== "pan123" && params.provider !== "aliyun") return; // 123 / 阿里云盘同时监听 localStorage token
       pollBusy = true;
       try {
         let col = await collectCookies(ses, params.cookieDomains, params.cookieSuccessKeys);

@@ -15,6 +15,10 @@ interface ProviderRule {
   hint?: string;
   /** 提取码参数名（默认 pwd / password 均尝试） */
   pwdInUrl?: RegExp;
+  /** 是否把查询串纳入规则匹配（默认只匹配 host + pathname，避免普通链接查询串里的网盘链接被误判） */
+  includeQuery?: boolean;
+  /** 是否把 hash 纳入规则匹配（139 分享 id 在 hash 里） */
+  includeHash?: boolean;
 }
 
 // 顺序即优先级：先匹配具体平台，最后才落到 direct / video / unknown
@@ -26,18 +30,18 @@ const RULES: ProviderRule[] = [
   // 迅雷：pan.xunlei.com/s/<id>
   { provider: "xunlei", regex: /pan\.xunlei\.com\/s\/([A-Za-z0-9_-]+)/i, hint: "迅雷网盘" },
   // 百度：pan.baidu.com/s/1xxxx / yun.baidu.com/s/1xxxx / pan.baidu.com/share/init?surl=xxx
-  { provider: "baidu", regex: /(?:pan|yun)\.baidu\.com\/(?:s\/(1[A-Za-z0-9_-]+)|share\/init\?surl=([A-Za-z0-9_-]+))/i, hint: "百度网盘" },
+  { provider: "baidu", regex: /(?:pan|yun)\.baidu\.com\/(?:s\/(1[A-Za-z0-9_-]+)|share\/init\?surl=([A-Za-z0-9_-]+))/i, hint: "百度网盘", includeQuery: true },
   // 阿里云盘：aliyundrive.com/s/xxx / alipan.com/s/xxx（老域名与 2023 后新域名共用 share_id）
   { provider: "aliyun", regex: /(?:^|[/.])(?:aliyundrive|alipan)\.(?:com|cn)\/s\/([A-Za-z0-9_-]+)/i, hint: "阿里云盘" },
   // 天翼云盘：cloud.189.cn/web/share?code=xxx / cloud.189.cn/t/xxxx（短链需额外请求解析）
-  { provider: "aligo", regex: /cloud\.189\.cn\/web\/share\?(?:[^#\s]*&)?code=([A-Za-z0-9_-]+)/i, hint: "天翼云盘" },
+  { provider: "aligo", regex: /cloud\.189\.cn\/web\/share\?(?:[^#\s]*&)?code=([A-Za-z0-9_-]+)/i, hint: "天翼云盘", includeQuery: true },
   { provider: "aligo", regex: /cloud\.189\.cn\/t\/([A-Za-z0-9_-]+)/i, hint: "天翼云盘" },
   // 139 和彩云：yun.139.com/shareweb/#/w/i/<id> 或 /shareweb/.../w/i/<id>
-  { provider: "c139", regex: /yun\.139\.com\/shareweb\/.*?\/w\/i\/([A-Za-z0-9_-]+)/i, hint: "中国移动云盘（和彩云）" },
+  { provider: "c139", regex: /yun\.139\.com\/shareweb\/.*?\/w\/i\/([A-Za-z0-9_-]+)/i, hint: "中国移动云盘（和彩云）", includeQuery: true, includeHash: true },
   // 123 云盘：www.123pan.com / 123865 / 123912 / 123684 / 123pan.cn / share.123pan.cn/123pan/<key> / api/srr?sk=<key>
   { provider: "pan123", regex: /123(?:865|912|684|pan)\.(?:com|cn)\/s\/([A-Za-z0-9-]+)/i, hint: "123 云盘" },
   { provider: "pan123", regex: /share\.123pan\.cn\/123pan\/([A-Za-z0-9-]+)/i, hint: "123 云盘" },
-  { provider: "pan123", regex: /123(?:865|912|684|pan)\.(?:com|cn)\/api\/srr\?sk=([A-Za-z0-9-]+)/i, hint: "123 云盘" },
+  { provider: "pan123", regex: /123(?:865|912|684|pan)\.(?:com|cn)\/api\/srr\?sk=([A-Za-z0-9-]+)/i, hint: "123 云盘", includeQuery: true },
   // 115：115.com/s/swxxx / 115cdn.com / 115rc.com，以及口令 115.com/swxxxx-n307
   { provider: "pan115", regex: /115(?:cdn|rc)?\.com\/s\/(sw[A-Za-z0-9]+)/i, hint: "115 网盘" },
   { provider: "pan115", regex: /115(?:cdn|rc)?\.com\/(sw[A-Za-z0-9]{8,})-([A-Za-z0-9]{4,8})/i, hint: "115 网盘口令" },
@@ -46,7 +50,7 @@ const RULES: ProviderRule[] = [
   // Google Drive：drive.google.com/file/d/<id>/view、/drive/folders/<id>、open?id=<id>，以及 docs.google.com 文档
   { provider: "gdrive", regex: /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/i, hint: "Google Drive" },
   { provider: "gdrive", regex: /drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?)?folders\/([A-Za-z0-9_-]{10,})/i, hint: "Google Drive" },
-  { provider: "gdrive", regex: /drive\.google\.com\/(?:open|uc)\?(?:[^#\s]*&)?id=([A-Za-z0-9_-]{10,})/i, hint: "Google Drive" },
+  { provider: "gdrive", regex: /drive\.google\.com\/(?:open|uc)\?(?:[^#\s]*&)?id=([A-Za-z0-9_-]{10,})/i, hint: "Google Drive", includeQuery: true },
   { provider: "gdrive", regex: /docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/([A-Za-z0-9_-]{10,})/i, hint: "Google 文档" },
   // OneDrive：1drv.ms 短链（/u/s!、/f/s! 等）与 onedrive.live.com / onedrive.com 分享链接
   { provider: "onedrive", regex: /(?:^|[/.])(?:1drv\.ms|1drv\.live\.com)\/([A-Za-z0-9_!\-./]+)/i, hint: "OneDrive" },
@@ -56,6 +60,36 @@ const RULES: ProviderRule[] = [
   // 蓝奏云：lanzou* / lanzoux / lanzoui / lanzoub / lanzoue / lanzouw / lanzoum / lanzouq / lanzouy 等
   { provider: "lanzou", regex: /(?:^|[/.])(?:lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn)\/(?!s\/)([A-Za-z0-9]+)/i, hint: "蓝奏云" },
 ];
+
+/** 各 provider 允许的域名后缀（host 等于后缀或以「.后缀」结尾才算命中，防止查询串/路径里出现网盘域名被误判） */
+const PROVIDER_HOST_SUFFIXES: Partial<Record<DetectedProvider, string[]>> = {
+  quark: ["quark.cn"],
+  uc: ["uc.cn"],
+  xunlei: ["xunlei.com"],
+  baidu: ["baidu.com"],
+  aliyun: ["aliyundrive.com", "alipan.com", "aliyundrive.cn", "alipan.cn"],
+  aligo: ["cloud.189.cn"],
+  c139: ["yun.139.com"],
+  pan123: ["123pan.com", "123865.com", "123912.com", "123684.com", "123pan.cn"],
+  pan115: ["115.com", "115cdn.com", "115rc.com"],
+  guangya: ["guangyapan.com"],
+  gdrive: ["drive.google.com", "docs.google.com"],
+  onedrive: ["1drv.ms", "1drv.live.com", "onedrive.live.com", "onedrive.com"],
+};
+
+/** 判断 host 是否属于指定 provider（导出的纯函数，方便测试误判回归） */
+export function hostMatchesProvider(provider: DetectedProvider, hostname: string): boolean {
+  const host = String(hostname || "").toLowerCase();
+  if (!host) return false;
+  if (provider === "lanzou") {
+    return /^(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn)$/i.test(host);
+  }
+  if (provider === "ilanzou") {
+    return /^(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)$/i.test(host);
+  }
+  const suffixes = PROVIDER_HOST_SUFFIXES[provider] || [];
+  return suffixes.some((s) => host === s || host.endsWith("." + s));
+}
 
 const PWD_NON_LANZOU = /[?&](?:pwd|password|passcode)=([A-Za-z0-9]{2,8})/i;
 const PWD_LANZOU = /[?&](?:pwd|pass|passcode|password)=([A-Za-z0-9]{2,8})/i;
@@ -156,16 +190,21 @@ function cleanUrlToken(raw: string): string {
     if (next === u) break;
     u = next;
   }
-  // 截断网址后直接跟中文（例如 https://pan.quark.cn/s/abc提取码:1234）
+  // 只有「网址后直接跟中文说明文本」才截断（例如 https://pan.quark.cn/s/abc提取码:1234）；
+  // 纯 URL 的中文路径（如 https://example.com/文件.zip）必须保留，否则直链会被截成错误地址。
   const cnIdx = u.search(/[\u4e00-\u9fff]/);
-  if (cnIdx > 0) u = u.slice(0, cnIdx);
+  if (cnIdx > 0) {
+    const tail = u.slice(cnIdx);
+    if (/^(?:提取码|提取碼|访问码|訪問碼|访问密码|訪問密碼|提取密码|解压密码|密码|口令|链接|連結|点击|點擊|复制|複製|来自|來自|分享|有效期|下载|下載|打开|打開|保存|（|【|《|「|『)/.test(tail)) {
+      u = u.slice(0, cnIdx);
+    }
+  }
   return u.replace(TRAILING_PUNCT_RE, "");
 }
 
 function normalizeHttpUrl(url: string): string {
-  let u = url.trim();
-  u = u.replace(/^http:\/\//i, "https://");
-  return u;
+  // 保留原始协议：http-only 的内网/NAS/自建服务不能被强制升级成 https，否则直接失败
+  return url.trim();
 }
 
 function parseSingleToken(rawToken: string, fullText: string, isFirstUrl: boolean): ParsedUrl | null {
@@ -202,10 +241,7 @@ function parseSingleToken(rawToken: string, fullText: string, isFirstUrl: boolea
   if (!/^https?:$/.test(parsed.protocol)) return null;
   const host = parsed.hostname.toLowerCase();
   const normalizedUrl = normalizeHttpUrl(candidate);
-  // 用于匹配的平台 URL 去掉 hash 后的部分仍按原 URL 匹配（139 的 id 就在 hash 里）
   const probe = normalizedUrl;
-  // 平台规则 regex 匹配到 URL 全串（含 query），规则里的 .* 可能跨过 ? 吞掉参数；
-  // 识别码与提取码一律只从路径部分取，保证「?code= / ?pwd=」始终被当作提取码而不是分享主键。
   const probePath = (() => {
     try {
       return new URL(normalizedUrl).pathname;
@@ -218,13 +254,22 @@ function parseSingleToken(rawToken: string, fullText: string, isFirstUrl: boolea
   const textPwd = extractPwd(fullText);
 
   for (const rule of RULES) {
-    const m = rule.regex.exec(probe) || rule.regex.exec(probePath);
+    // 默认只用 host + pathname 匹配规则：普通链接的查询串里即使带上网盘链接，也不会被误判成该网盘。
+    // 确实依赖 query/hash 的规则（百度 share/init?surl、天翼 web/share?code、123 api/srr?sk、
+    // Google Drive open?id=、139 hash）才显式开启 includeQuery / includeHash。
+    let parsedForRule: URL | null = null;
+    try {
+      parsedForRule = new URL(normalizedUrl);
+    } catch {
+      parsedForRule = null;
+    }
+    const searchPart = rule.includeQuery ? (parsedForRule?.search || "") : "";
+    const hashPart = rule.includeHash ? (parsedForRule?.hash || "") : "";
+    const ruleTarget = `${host}${probePath}${searchPart}${hashPart}`;
+    const m = rule.regex.exec(ruleTarget);
     if (!m) continue;
-    // 避免 ilanzou 被 lanzou 规则或反之误判：如果 host 含 ilanzou 而规则是 lanzou，跳过
-    if (rule.provider === "lanzou" && /(?:^|\.)ilanzou\./i.test(host)) continue;
-    if (rule.provider === "ilanzou" && !/(?:^|\.)ilanzou\./i.test(host)) continue;
-    // 123 规则只在 123 域名上生效
-    if (rule.provider === "pan123" && !/(?:^|\.)(?:123pan|123865|123912|123684)\.(?:com|cn)$/i.test(host)) continue;
+    // 严格校验主机边界：只有真正属于该网盘域名的链接才会命中规则
+    if (!hostMatchesProvider(rule.provider, host)) continue;
     // 规则匹配成功
     let pwd: string | undefined;
     if (rule.provider === "pan115" && /115(?:cdn|rc)?\.com\/(sw[A-Za-z0-9]{8,})-([A-Za-z0-9]{4,8})/i.test(probe) && !probe.includes("/s/")) {
@@ -313,8 +358,7 @@ export function stripToShareUrl(input: string): string {
 
   // 纯 URL 快速路径
   if (/^https?:\/\/\S+$/i.test(s)) {
-    const cleaned = cleanUrlToken(s);
-    return cleaned.replace(/^http:\/\//i, "https://");
+    return cleanUrlToken(s);
   }
 
   // 先找分享链接平台 URL（优先于文本里其他 URL）
@@ -326,6 +370,12 @@ export function stripToShareUrl(input: string): string {
   if (share) {
     // 清理尾部字符
     return share.url.replace(TRAILING_PUNCT_RE, "");
+  }
+  // 没有平台分享链接时，优先使用已识别出的任意 http(s) URL（含直链 / 未知链接），
+  // 避免后备正则把 IPv4 端口等地址误截成尾部域名（如 https://127.0.0.1:5555/a.bin → https://a.bin）。
+  const anyHttp = detected.find((d) => d.valid && /^https?:\/\//i.test(d.url));
+  if (anyHttp) {
+    return anyHttp.url.replace(TRAILING_PUNCT_RE, "");
   }
 
   // 退回第一个任意 http(s) / 裸域名 URL

@@ -252,6 +252,11 @@ export interface AppSettings {
   timeoutSeconds: number;
   /** 全局 HTTP/HTTPS 代理（可选，形如 http://127.0.0.1:7890） */
   proxy?: string;
+  /**
+   * 是否允许「通用直链」访问本机 / 内网 / 链路本地地址（默认 false）。
+   * 默认拒绝可防止本地 API 被利用探测内网或云元数据地址；需要下载 NAS 等内网直链时可显式开启。
+   */
+  allowPrivateDirect?: boolean;
   webdav: {
     enabled: boolean;
     host: string;
