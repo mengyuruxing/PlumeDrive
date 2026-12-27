@@ -542,7 +542,13 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
       let acc: StoredAccount | undefined;
       if (input.accountId) {
         const picked = accounts.get(input.accountId);
-        if (picked && picked.provider !== found.provider) {
+        if (!picked) {
+          throw new AdapterError(
+            "ACCOUNT_NOT_FOUND",
+            "所选网盘账号不存在或已被删除，请重新选择账号，或清空账号后按匿名方式解析。",
+          );
+        }
+        if (picked.provider !== found.provider) {
           throw new AdapterError(
             "ACCOUNT_PROVIDER_MISMATCH",
             `所选账号属于「${picked.provider}」，不能用于解析「${found.provider}」分享；请选择同一家网盘的账号或留空。`,

@@ -53,6 +53,16 @@ function messageFor(text: string, fallback: string): string {
   return t ? `${fallback}：${t}` : fallback;
 }
 
+/** 只有天翼云盘自有域名（189.cn / *.189.cn）才附加登录 Cookie，避免把 Cookie 发到第三方 CDN/下载主机 */
+function isTelecomOwnHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "189.cn" || host === "cloud.189.cn" || host.endsWith(".189.cn");
+  } catch {
+    return false;
+  }
+}
+
 function parseTime(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value > 1e12 ? value : value * 1000;
   if (typeof value === "string" && value) {
@@ -411,6 +421,7 @@ export class Telecom189Adapter implements NetdiskAdapter {
   async getShareDownloadLinks(ctx: AdapterContext, context: ShareContext, items: RemoteFile[]): Promise<DownloadLinkInfo[]> {
     // 天翼云盘分享文件直接下载需要网页端会话/风控参数，当前适配器未实现；
     // 仅当分享目录接口本身返回了 downloadUrl 时才可用，否则给出明确指引而不是拿个人盘接口硬取。
+    const cookie = this.accountCookie(ctx);
     const out: DownloadLinkInfo[] = [];
     for (const item of items) {
       if (item.isDir) continue;
@@ -432,7 +443,7 @@ export class Telecom189Adapter implements NetdiskAdapter {
         headers: {
           "User-Agent": WEB_UA,
           Referer: `${SITE}/`,
-          ...(ctx.account?.secret.cookie ? { Cookie: ctx.account.secret.cookie } : {}),
+          ...(cookie && isTelecomOwnHost(url) ? { Cookie: cookie } : {}),
         },
       });
     }

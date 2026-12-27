@@ -37,6 +37,20 @@ interface DriveRef {
   ambiguous?: boolean;
 }
 
+type ViewPageKind = "file" | "folder" | "unknown";
+
+interface FileProbe {
+  name: string;
+  size: number;
+  mimeType?: string;
+  /** HEAD 下载端点返回非 HTML 的 Content-Disposition / Content-Length，是「确实是文件」的强证据 */
+  strong?: boolean;
+  /** HEAD 不可用而回退查看页面时，对页面类型的判断 */
+  viewKind?: ViewPageKind;
+  /** 标题是否真的来自查看页面（而不是占位文件名） */
+  viaViewPage?: boolean;
+}
+
 const DOC_TYPES: Record<GoogleDocType, { path: string; format: string; mime: string; label: string }> = {
   document: { path: "document", format: "docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", label: "Google 文档" },
   spreadsheets: { path: "spreadsheets", format: "xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", label: "Google 表格" },
@@ -253,6 +267,18 @@ function mapDriveEntry(entry: any, parentId: string, provider: string): RemoteFi
   };
 }
 
+/**
+ * 根据 /file/d/<id>/view 页面判断它更像文件页还是文件夹页。
+ * 仅用于 open?id= 的空列表边界：文件夹下载端点会返回整包 zip，不能只看下载端点。
+ */
+function viewKindFromPage(finalUrl: string, html: string): ViewPageKind {
+  if (/\/drive\/folders\//i.test(String(finalUrl || ""))) return "folder";
+  if (/application\/vnd\.google-apps\.folder/i.test(html)) return "folder";
+  if (parseDriveFolderEntries(html).ok) return "folder";
+  if (/<title[^>]*>[^<]*<\/title>/i.test(html) || /property=["']og:title["']/i.test(html)) return "file";
+  return "unknown";
+}
+
 export class GoogleDriveAdapter implements NetdiskAdapter {
   readonly meta: ProviderMeta = {
     id: "gdrive",
@@ -358,7 +384,38 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
     return extractDriveTitle(html, `${info.label} ${id}`);
   }
 
-  private async probeFile(ctx: AdapterContext, id: string): Promise<{ name: string; size: number; mimeType?: string; strong?: boolean }> {
+  /** 请求 /file/d/<id>/view 页面；对 HTTP 状态与登录页做统一的错误映射 */
+  private async fetchFileView(ctx: AdapterContext, id: string): Promise<{ finalUrl: string; html: string }> {
+    const view = `${DRIVE_WEB}/file/d/${encodeURIComponent(id)}/view`;
+    let res: Awaited<ReturnType<typeof ctx.http.request<any>>>;
+    try {
+      res = await ctx.http.request<any>(view, { method: "GET", headers: this.webHeaders(), timeoutMs: 25000, responseType: "text" });
+    } catch {
+      throw new AdapterError("GDRIVE_NETWORK_ERROR", "请求 Google Drive 文件页面失败，请检查网络连接后重试。");
+    }
+    if (res.status === 404) throw new AdapterError("SHARE_NOT_FOUND", "Google Drive 文件不存在或已被删除。");
+    if (res.status === 401 || res.status === 403) {
+      throw new AdapterError("SHARE_FORBIDDEN", "该 Google Drive 文件不是公开分享（需要登录或没有访问权限）。");
+    }
+    if (res.status >= 400) throw new AdapterError("GDRIVE_HTTP_ERROR", `Google Drive 文件页面请求失败（HTTP ${res.status}）。`);
+    const html = typeof res.data === "string" ? res.data : "";
+    if (/accounts\.google\.com\/(?:ServiceLogin|signin)|Sign in\s*-\s*Google Accounts/i.test(html)) {
+      throw new AdapterError("SHARE_FORBIDDEN", "该 Google Drive 文件未公开（需要登录 Google 账号）或链接已失效。");
+    }
+    return { finalUrl: String(res.url || view), html };
+  }
+
+  /** 容错版查看页面类型判断：任何异常都返回 unknown，供 open?id= 边界使用 */
+  private async inspectViewKind(ctx: AdapterContext, id: string): Promise<ViewPageKind> {
+    try {
+      const view = await this.fetchFileView(ctx, id);
+      return viewKindFromPage(view.finalUrl, view.html);
+    } catch {
+      return "unknown";
+    }
+  }
+
+  private async probeFile(ctx: AdapterContext, id: string): Promise<FileProbe> {
     // 1) 先用下载端点 HEAD 拿真实文件名与大小（大多数公开文件可用）
     try {
       const dl = `${DRIVE_DOWNLOAD}/download?id=${encodeURIComponent(id)}&export=download&confirm=t&authuser=0`;
@@ -390,23 +447,15 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
     }
 
     // 2) 回退：查看页面标题
-    const view = `${DRIVE_WEB}/file/d/${encodeURIComponent(id)}/view`;
-    let res: Awaited<ReturnType<typeof ctx.http.request<any>>>;
-    try {
-      res = await ctx.http.request<any>(view, { method: "GET", headers: this.webHeaders(), timeoutMs: 25000, responseType: "text" });
-    } catch {
-      throw new AdapterError("GDRIVE_NETWORK_ERROR", "请求 Google Drive 文件页面失败，请检查网络连接后重试。");
-    }
-    if (res.status === 404) throw new AdapterError("SHARE_NOT_FOUND", "Google Drive 文件不存在或已被删除。");
-    if (res.status === 401 || res.status === 403) {
-      throw new AdapterError("SHARE_FORBIDDEN", "该 Google Drive 文件不是公开分享（需要登录或没有访问权限）。");
-    }
-    if (res.status >= 400) throw new AdapterError("GDRIVE_HTTP_ERROR", `Google Drive 文件页面请求失败（HTTP ${res.status}）。`);
-    const html = typeof res.data === "string" ? res.data : "";
-    if (/accounts\.google\.com\/(?:ServiceLogin|signin)|Sign in\s*-\s*Google Accounts/i.test(html)) {
-      throw new AdapterError("SHARE_FORBIDDEN", "该 Google Drive 文件未公开（需要登录 Google 账号）或链接已失效。");
-    }
-    return { name: safeName(extractDriveTitle(html, `${id}.bin`), `${id}.bin`), size: 0, strong: false };
+    const view = await this.fetchFileView(ctx, id);
+    const title = extractDriveTitle(view.html, "");
+    return {
+      name: safeName(title || `${id}.bin`, `${id}.bin`),
+      size: 0,
+      strong: false,
+      viewKind: viewKindFromPage(view.finalUrl, view.html),
+      viaViewPage: Boolean(title),
+    };
   }
 
   async parseShare(ctx: AdapterContext, url: string, _pwd?: string) {
@@ -478,30 +527,10 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
       }
       if (folderPage) {
         // 文件夹页面解析成功但为空：可能是真·空文件夹，也可能是文件 ID 被 Google 返回了空数组。
-        // 只有在下载端点有「确实是文件」的强证据时才改判为单文件，否则保留空文件夹结果。
+        // 只有证据明确时才改判为单文件，否则保留空文件夹结果。
+        let info: FileProbe | null = null;
         try {
-          const info = await this.probeFile(ctx, ref.id);
-          if (info.strong) {
-            const file: RemoteFile = {
-              id: ref.id,
-              parentId: "root",
-              name: info.name,
-              isDir: false,
-              size: info.size,
-              ...(info.mimeType ? { mimeType: info.mimeType } : {}),
-              provider: "gdrive",
-              meta: { kind: "file", fileId: ref.id },
-            };
-            return {
-              context: {
-                provider: "gdrive",
-                shareKey: ref.id,
-                raw: { kind: "file", fileId: ref.id, title: info.name },
-              } as Omit<ShareContext, "accountId">,
-              title: info.name,
-              files: [file],
-            };
-          }
+          info = await this.probeFile(ctx, ref.id);
         } catch (e) {
           if (
             !(e instanceof AdapterError) ||
@@ -511,6 +540,47 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
           }
           // 文件探测确认不是文件：按空文件夹返回
         }
+        let treatAsFile = false;
+        let ambiguousFolderZip = false;
+        if (info) {
+          if (info.strong) {
+            const mime = String(info.mimeType || "").toLowerCase();
+            const looksZip = /\bzip\b/i.test(mime) || /\.zip$/i.test(info.name);
+            if (!looksZip) {
+              treatAsFile = true;
+            } else {
+              // Google 用下载端点下载文件夹时会返回整包 zip，不能仅凭 zip + Content-Disposition 判定为单文件；
+              // 再看 /file/d/<id>/view 页面：明确是文件页才改判，无法确认时保留「空文件夹」语义（待真机确认）。
+              const viewKind = await this.inspectViewKind(ctx, ref.id);
+              if (viewKind === "file") treatAsFile = true;
+              else ambiguousFolderZip = true;
+            }
+          } else if (info.viewKind === "file" && info.viaViewPage) {
+            // HEAD 拿不到强证据，但查看页面明确是文件页（有标题、无文件夹标记）：按单文件处理
+            treatAsFile = true;
+          }
+        }
+        if (treatAsFile && info) {
+          const file: RemoteFile = {
+            id: ref.id,
+            parentId: "root",
+            name: info.name,
+            isDir: false,
+            size: info.size,
+            ...(info.mimeType ? { mimeType: info.mimeType } : {}),
+            provider: "gdrive",
+            meta: { kind: "file", fileId: ref.id },
+          };
+          return {
+            context: {
+              provider: "gdrive",
+              shareKey: ref.id,
+              raw: { kind: "file", fileId: ref.id, title: info.name },
+            } as Omit<ShareContext, "accountId">,
+            title: info.name,
+            files: [file],
+          };
+        }
         return {
           context: {
             provider: "gdrive",
@@ -519,6 +589,13 @@ export class GoogleDriveAdapter implements NetdiskAdapter {
           } as Omit<ShareContext, "accountId">,
           title: folderPage.title,
           files: [],
+          ...(ambiguousFolderZip
+            ? {
+                warnings: [
+                  "该 Google Drive 链接按空文件夹处理（下载端点返回 zip 是 Google 打包文件夹的行为）；如果它实际是单个 .zip 文件，请改用 https://drive.google.com/file/d/<id>/view 形式的链接。",
+                ],
+              }
+            : {}),
         };
       }
     }

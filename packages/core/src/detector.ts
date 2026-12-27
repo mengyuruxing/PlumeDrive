@@ -112,6 +112,19 @@ const DIRECT_HOST_RE = /(?:^|\.)(?:github\.com|githubusercontent\.com|objects\.g
 const TRAILING_PUNCT_RE = /[。，,.;；:：!！?？)）\]】}》>」』"'”’…]+$/;
 const LEADING_PUNCT_RE = /^[（(\[【{《<「『"'“”‘’]+/;
 
+/**
+ * 说明文本的判断：中文标点可能合法地出现在 URL 路径/查询串内部（如「文件（终版）.zip」「报告，2026.pdf」），
+ * 所以不能见到中文标点就截断。只有 URL 已经结束、后面跟着说明性文字时才清理。
+ */
+const SEP_PUNCT_RE = /[，。；：！？、（）【】《》「」『』,.;:!?()\[\]{}<>"'“”‘’…]/;
+const EXPLANATION_KEYWORD =
+  "(?:提取码|提取碼|访问码|訪問碼|访问密码|訪問密碼|提取密码|解压密码|密码|口令|有效期|链接|連結|点击|點擊|复制|複製|来自|來自|分享|下载|下載|打开|打開|保存|备用|備用|说明|說明|备注|備註|谢谢|感謝|感谢|请(?:下载|下載|复制|複製|打开|打開|保存|使用|点击|點擊|访问|訪問|在|用|输入|輸入|查收|及时|尽快|登录|登入|加入|移步|查看))";
+/** 强提示词：即使紧贴在中文路径后面，也基本可以确定是说明文本（如「文件提取码：abcd」） */
+const STRONG_EXPLANATION_RE =
+  /^(?:提取码|提取碼|访问码|訪問碼|访问密码|訪問密碼|提取密码|解压密码|密码|口令|有效期|请.*|谢谢|感謝|感谢)$/;
+/** 关键字后面还带着文件扩展名时，说明它更可能是文件名的一部分（如「报告（下载版）.pdf」「abc下载.mp4」） */
+const FILE_EXT_TAIL_RE = /\.[A-Za-z0-9]{1,10}(?:[?#].*)?$/;
+
 /** 从 URL 查询参数里取提取码 */
 function pwdFromUrl(url: string, provider?: DetectedProvider): string | undefined {
   if (provider === "lanzou" || provider === "ilanzou") {
@@ -190,19 +203,73 @@ function cleanUrlToken(raw: string): string {
     if (next === u) break;
     u = next;
   }
-  // 中文标点（，。；：！？、（）【】《》「」『』）基本不会出现在真实直链路径里，出现在 URL 中段即视为说明文本起点
-  const cnPunctIdx = u.search(/[，。；：！？、（）【】《》「」『』]/);
-  if (cnPunctIdx > 0) u = u.slice(0, cnPunctIdx);
-  // 只有「网址后直接跟中文说明文本」才截断（例如 https://pan.quark.cn/s/abc提取码:1234）；
-  // 纯 URL 的中文路径（如 https://example.com/文件.zip）必须保留，否则直链会被截成错误地址。
-  const cnIdx = u.search(/[\u4e00-\u9fff]/);
-  if (cnIdx > 0) {
-    const tail = u.slice(cnIdx);
-    if (/^(?:提取码|提取碼|访问码|訪問碼|访问密码|訪問密碼|提取密码|解压密码|密码|口令|链接|連結|点击|點擊|复制|複製|来自|來自|分享|有效期|下载|下載|打开|打開|保存|请(?:下载|下載|复制|複製|打开|打開|保存|使用|点击|點擊|访问|訪問|在|用)|谢谢|感謝|感谢|（|【|《|「|『)/.test(tail)) {
-      u = u.slice(0, cnIdx);
+  // 仅当「说明文本关键词」出现且符合外侧说明特征时才截断；URL 内部的中文路径、中文标点一律保留。
+  // 例：https://pan.quark.cn/s/abc提取码:1234 → 截断；https://example.com/文件（终版）.zip → 原样保留。
+  const explainStart = findExplanationStart(u);
+  if (explainStart > 0) u = u.slice(0, explainStart);
+  return u.replace(TRAILING_PUNCT_RE, "");
+}
+
+/**
+ * 找出 URL 之后「说明文本」的起点（返回截断位置，未找到返回 -1）。
+ * 核心规则：关键词必须看起来在 URL 外侧（前面不是路径/查询分隔符、后面不是文件名扩展名或 URL 语法），
+ * 且普通词不要从中文文件名中间切开。
+ */
+function findExplanationStart(u: string): number {
+  const re = new RegExp(EXPLANATION_KEYWORD, "g");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(u))) {
+    const idx = m.index;
+    if (idx <= 0) continue;
+    const word = m[0];
+    // 紧邻关键词前面的说明性标点（如「a.zip，请下载」「a.zip（提取码：abcd）」）一起作为截断点之前的尾巴
+    let sepStart = idx;
+    while (sepStart > 0 && SEP_PUNCT_RE.test(u[sepStart - 1])) sepStart -= 1;
+    const hasSep = sepStart < idx;
+    const anchor = sepStart;
+    const prevChar = anchor > 0 ? u[anchor - 1] : "";
+    if (!prevChar) continue;
+    // 紧跟在 URL 路径/查询语法之后（/ ? & = #）的是路径或参数内容，不是说明文本
+    if (/[\/?&=#]/.test(prevChar)) continue;
+    const after = u.slice(idx + word.length);
+    const strong = STRONG_EXPLANATION_RE.test(word);
+    // 关键字后面还有文件扩展名（如「报告（下载版）.pdf」「abc下载.mp4」），说明它是文件名的一部分
+    if (!/^[:：]/.test(after) && FILE_EXT_TAIL_RE.test(after.replace(TRAILING_PUNCT_RE, ""))) continue;
+    // 没有标点分隔且关键字后面直接接 URL 语法时，视为 URL 路径内部
+    if (!hasSep && /^[\/?#&=]/.test(after)) continue;
+    // 弱提示词若紧贴在中文路径后面，保守保留（如「报告下载说明.pdf」「文件下载」）
+    if (!strong && /[\u4e00-\u9fff]/.test(prevChar)) continue;
+    return anchor;
+  }
+  return -1;
+}
+
+/**
+ * 把宽匹配拿到的一个 token 按内部的后续 URL 起点拆开。
+ * 说明性标点/文字后面的下一个 http(s)://（如「a.zip，https://b.zip」）应当拆成两条；
+ * 但查询串里合法嵌入的 URL（如「?next=https://...」）前面没有可清理的尾巴，不拆开。
+ */
+function splitTokenAtEmbeddedStarts(raw: string, startRe: RegExp): Array<{ tok: string; offset: number }> {
+  const re = new RegExp(startRe.source, startRe.flags.includes("g") ? startRe.flags : startRe.flags + "g");
+  const starts: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw))) {
+    if (m.index > 0) starts.push(m.index);
+  }
+  if (!starts.length) return [{ tok: raw, offset: 0 }];
+  const out: Array<{ tok: string; offset: number }> = [];
+  let cursor = 0;
+  for (const k of starts) {
+    if (k <= cursor) continue;
+    const prefix = raw.slice(cursor, k);
+    const cleaned = cleanUrlToken(prefix);
+    if (cleaned && cleaned.length < prefix.length) {
+      out.push({ tok: prefix, offset: cursor });
+      cursor = k;
     }
   }
-  return u.replace(TRAILING_PUNCT_RE, "");
+  out.push({ tok: raw.slice(cursor), offset: cursor });
+  return out;
 }
 
 function normalizeHttpUrl(url: string): string {
@@ -320,16 +387,28 @@ export function detectLinks(text: string): ParsedUrl[] {
 
   // 先把文本切成候选 token：magnet / ed2k / http(s)，记录各自位置用于局部提取码归属
   const spans: Array<{ tok: string; start: number; end: number }> = [];
-  const re = /magnet:\?[^\s"'<>，。；、）)】\]}]+|ed2k:\/\/[^\s"'<>，。；、）)】\]}]+|https?:\/\/[^\s"'<>，。；、）)】\]}]+/gi;
+  // 不再把中文标点当作 URL 的硬分隔符：它们可能是合法路径/查询串的一部分（如「文件（终版）.zip」），
+  // 真正的结束点由 cleanUrlToken 根据外侧说明文本判断；紧接着的下一条 URL 会再拆开。
+  const urlStartRe = /https?:\/\/|magnet:\?|ed2k:\/\//gi;
+  const re = /(?:https?:\/\/|magnet:\?|ed2k:\/\/)[^\s"'<>]+/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
-    spans.push({ tok: m[0], start: m.index, end: m.index + m[0].length });
+    for (const part of splitTokenAtEmbeddedStarts(m[0], urlStartRe)) {
+      spans.push({ tok: part.tok, start: m.index + part.offset, end: m.index + part.offset + part.tok.length });
+    }
   }
 
   // 如果没有常规 URL，也尝试把「pan.quark.cn/s/xxx」这类无协议文本识别出来
   if (!spans.length) {
-    const bareRe = /(?:pan\.quark\.cn|drive\.uc\.cn|pan\.xunlei\.com|(?:pan|yun)\.baidu\.com|(?:aliyundrive|alipan)\.(?:com|cn)|cloud\.189\.cn|drive\.google\.com|docs\.google\.com|1drv\.(?:ms|live\.com)|onedrive(?:\.live)?\.com|yun\.139\.com|123(?:865|912|684|pan)\.(?:com|cn)|share\.123pan\.cn|115(?:cdn|rc)?\.com|guangyapan\.com|(?:[a-z0-9-]+\.)?(?:ilanzou|lanzou[a-z0-9-]*|lan[zs]o[ux])\.(?:com|net|org|cn))\/[^\s"'<>，。；、）)】\]}]+/gi;
-    while ((m = bareRe.exec(s))) spans.push({ tok: m[0], start: m.index, end: m.index + m[0].length });
+    const bareHostSrc =
+      "(?:pan\\.quark\\.cn|drive\\.uc\\.cn|pan\\.xunlei\\.com|(?:pan|yun)\\.baidu\\.com|(?:aliyundrive|alipan)\\.(?:com|cn)|cloud\\.189\\.cn|drive\\.google\\.com|docs\\.google\\.com|1drv\\.(?:ms|live\\.com)|onedrive(?:\\.live)?\\.com|yun\\.139\\.com|123(?:865|912|684|pan)\\.(?:com|cn)|share\\.123pan\\.cn|115(?:cdn|rc)?\\.com|guangyapan\\.com|(?:[a-z0-9-]+\\.)?(?:ilanzou|lanzou[a-z0-9-]*|lan[zs]o[ux])\\.(?:com|net|org|cn))";
+    const bareHostRe = new RegExp(bareHostSrc, "gi");
+    const bareRe = new RegExp(`${bareHostSrc}\\/[^\\s"'<>]+`, "gi");
+    while ((m = bareRe.exec(s))) {
+      for (const part of splitTokenAtEmbeddedStarts(m[0], bareHostRe)) {
+        spans.push({ tok: part.tok, start: m.index + part.offset, end: m.index + part.offset + part.tok.length });
+      }
+    }
   }
 
   const seen = new Set<string>();
@@ -382,7 +461,7 @@ export function stripToShareUrl(input: string): string {
   }
 
   // 退回第一个任意 http(s) / 裸域名 URL
-  const m = /(?:https?:\/\/)?(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?::\d+)?(?:\/[^\s"'<>，。；、）)】\]}]*)?/i.exec(s);
+  const m = /(?:https?:\/\/)?(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?::\d+)?(?:\/[^\s"'<>]*)?/i.exec(s);
   if (m) {
     let u = cleanUrlToken(m[0]);
     if (u && !/^https?:\/\//i.test(u)) u = "https://" + u;
