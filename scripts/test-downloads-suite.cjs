@@ -914,6 +914,17 @@ async function main() {
       return { accountId: res.data.id, nickname: res.data.nickname };
     });
 
+    await run("跨网盘账号保护：用阿里云盘账号解析天翼云盘分享会被拒绝，凭证不会发往其它网盘", async () => {
+      const res = await api(base, "POST", "/api/share/parse", {
+        text: "https://cloud.189.cn/web/share?code=Synthetic189 提取码:xy78", accountId: aliAccId,
+      });
+      if (res.ok) throw new Error("跨网盘账号竟然解析成功");
+      if (res.data?.error?.code !== "ACCOUNT_PROVIDER_MISMATCH") {
+        throw new Error(`错误码不符: ${JSON.stringify(res.data).slice(0, 200)}`);
+      }
+      return { code: res.data.error.code };
+    });
+
     await run("阿里云盘转存：把分享内容保存到自己网盘（mock copy 接口）", async () => {
       const parsed = await api(base, "POST", "/api/share/parse", { text: `https://www.alipan.com/s/${ALI_SHARE.shareId} 提取码:${ALI_SHARE.passcode}` });
       const file = parsed.data.files.find((f) => !f.isDir);
@@ -1122,6 +1133,36 @@ async function main() {
       const help = await mcpCall(mcpUrl, "get_account_help", { provider: "quark" });
       if (help.isError || !Array.isArray(help.parsed) || !help.parsed.length) throw new Error("get_account_help 返回异常");
       return { detected: JSON.stringify(det.parsed).slice(0, 100) };
+    });
+
+    await run("默认配置（allowPrivateDirect=false）下下载接口与直链解析拒绝本机/内网/IPv4-mapped 地址且不创建任务", async () => {
+      await api(base, "PUT", "/api/settings", { allowPrivateDirect: false });
+      try {
+        const blockedUrls = [
+          `${mockBase}/files/ali-file1.bin`,
+          "http://[::ffff:7f00:1]/secret.bin",
+          "http://169.254.169.254/latest/meta-data/",
+        ];
+        for (const url of blockedUrls) {
+          const r = await api(base, "POST", "/api/download/url", {
+            url, fileName: "blocked-by-ssrf.bin", targetDir: path.join(tmp, "case-blocked-ssrf"),
+          });
+          if (r.ok) throw new Error(`默认配置下下载接口竟然允许 ${url}`);
+          if (r.data?.error?.code !== "DIRECT_BLOCKED_HOST") {
+            throw new Error(`下载拦截错误码不符 ${url}: ${JSON.stringify(r.data).slice(0, 200)}`);
+          }
+        }
+        const blockedTasks = (await api(base, "GET", "/api/downloads")).data.filter((t) => t.fileName === "blocked-by-ssrf.bin");
+        if (blockedTasks.length !== 0) throw new Error("被拒绝的下载仍创建了任务");
+        const parsed = await api(base, "POST", "/api/share/parse", { text: `${mockBase}/files/ali-file1.bin` });
+        if (parsed.ok) throw new Error("默认配置下直链解析竟然允许本机地址");
+        if (parsed.data?.error?.code !== "DIRECT_BLOCKED_HOST") {
+          throw new Error(`直链解析拦截错误码不符: ${JSON.stringify(parsed.data).slice(0, 200)}`);
+        }
+        return { blockedDownloads: blockedUrls.length, parseCode: parsed.data.error.code };
+      } finally {
+        await api(base, "PUT", "/api/settings", { allowPrivateDirect: true });
+      }
     });
   } finally {
     const reportDir = path.join(root, "screenshots");

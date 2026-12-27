@@ -344,6 +344,43 @@ describe("Google Drive 适配器（mock 契约）", () => {
     expect(zipParsed.files[0]).toMatchObject({ name: "archive.zip", size: 777, isDir: false });
     expect(zipParsed.files).toHaveLength(1);
   });
+
+  it("open?id= 文件时文件夹页面返回 200 + 空 _DRIVE_ivd：用下载端点强证据识别为单文件，而不是空文件夹", async () => {
+    const emptyFolderHtml = driveFolderHtml("空的页面标题", []);
+    const { http } = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyFolderHtml } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FILE_ID}`)
+          ? {
+              headers: {
+                "content-type": "application/pdf",
+                "content-length": "4321",
+                "content-disposition": "attachment; filename=\"folder-id-file.pdf\"",
+              },
+            }
+          : undefined,
+    ]);
+    const parsed = await new GoogleDriveAdapter().parseShare(ctxOf(http), `https://drive.google.com/open?id=${GDRIVE_FILE_ID}`);
+    expect(parsed.context.raw.kind).toBe("file");
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.files[0]).toMatchObject({ name: "folder-id-file.pdf", size: 4321, isDir: false });
+  });
+
+  it("open?id= 真·空文件夹：文件夹页面空数组且下载端点无文件证据时仍返回空文件夹", async () => {
+    const emptyFolderHtml = driveFolderHtml("真空白文件夹", []);
+    const { http } = makeHttp([
+      ({ url }: RecordedCall) => (url.includes("/drive/folders/") ? { text: emptyFolderHtml } : undefined),
+      ({ url, method }: RecordedCall) =>
+        method === "HEAD" && url.includes(`id=${GDRIVE_FOLDER_ID}`)
+          ? { headers: { "content-type": "text/html; charset=utf-8", "content-length": "2048" } }
+          : undefined,
+      ({ url }: RecordedCall) => (url.includes(`/file/d/${GDRIVE_FOLDER_ID}/view`) ? { status: 404 } : undefined),
+    ]);
+    const parsed = await new GoogleDriveAdapter().parseShare(ctxOf(http), `https://drive.google.com/open?id=${GDRIVE_FOLDER_ID}`);
+    expect(parsed.context.raw.kind).toBe("folder");
+    expect(parsed.files).toEqual([]);
+    expect(parsed.title).toBe("真空白文件夹");
+  });
 });
 
 // ─────────────────────────── OneDrive ───────────────────────────
