@@ -56,6 +56,11 @@ const FILES = {
   "/files/ali-file1.bin": crypto.randomBytes(1024 * 1024 + 123),
   "/files/ali-file2.bin": crypto.randomBytes(2 * 1024 * 1024 + 7),
   "/files/ali-sub.bin": crypto.randomBytes(512 * 1024 + 11),
+  // 国际网盘（Google Drive / OneDrive）场景的合成数据
+  "/files/gd-file1.bin": crypto.randomBytes(1024 * 1024 + 77),
+  "/files/gd-file2.bin": crypto.randomBytes(512 * 1024 + 33),
+  "/files/od-file1.bin": crypto.randomBytes(1024 * 1024 + 55),
+  "/files/od-file2.bin": crypto.randomBytes(512 * 1024 + 21),
 };
 
 // ---------- 阿里云盘 / 天翼云盘 mock 数据（synthetic） ----------
@@ -194,6 +199,122 @@ function handlePanCompatMock(pathname, req, res, helpers) {
   return false;
 }
 
+/** 生成 Google Drive 文件夹页面（内嵌 window['_DRIVE_ivd'] 转义 JSON），供离线 mock 使用 */
+function driveFolderPage(title, entries) {
+  const ivd = JSON.stringify(entries).replace(/"/g, "\\x22");
+  return `<!doctype html><html><head><title>${title} - Google Drive</title></head><body><script>window['_DRIVE_ivd'] = '${ivd}';</script></body></html>`;
+}
+
+/**
+ * 国际网盘（Google Drive / OneDrive）合成 mock：
+ * 所有数据均由本测试脚本生成，不访问 Google / Microsoft 的真实服务，也不含任何真实账号或用户数据。
+ */
+function handleIntlMock(pathname, req, res, helpers) {
+  const { server, serveBuffer, FILES: F } = helpers;
+  const origin = `http://127.0.0.1:${server.address().port}`;
+
+  // ── Google Drive 文件夹页面 ──
+  if (pathname === "/drive/folders/gd-folder-root") {
+    const html = driveFolderPage("Drive 合成文件夹", [
+      ["gd-sub-folder", ["gd-folder-root"], "Drive 子目录", "application/vnd.google-apps.folder"],
+      ["gdFile0001AbCdEf", ["gd-folder-root"], "Drive 样本 A.bin", "application/octet-stream"],
+    ]);
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end(html), true;
+  }
+  if (pathname === "/drive/folders/gd-sub-folder") {
+    const html = driveFolderPage("Drive 子目录", [
+      ["gdFile0002AbCdEf", ["gd-sub-folder"], "Drive 子目录样本.bin", "application/octet-stream"],
+    ]);
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end(html), true;
+  }
+  if (pathname.startsWith("/drive/folders/")) {
+    res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end("<html><title>404</title></html>"), true;
+  }
+  // ── Google Drive 下载端点（HEAD 取文件名/大小；GET 直接回文件，方便未来扩展） ──
+  if (pathname === "/download") {
+    const id = new URL(req.url, origin).searchParams.get("id");
+    const map = {
+      "gdFile0001AbCdEf": { rel: "/files/gd-file1.bin", name: "Drive 样本 A.bin" },
+      "gdFile0002AbCdEf": { rel: "/files/gd-file2.bin", name: "Drive 子目录样本.bin" },
+    };
+    const hit = map[id];
+    if (!hit) {
+      res.writeHead(404);
+      return res.end("not found"), true;
+    }
+    const buf = F[hit.rel];
+    const headers = {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(buf.length),
+      "Accept-Ranges": "bytes",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(hit.name)}`,
+    };
+    res.writeHead(200, headers);
+    if (req.method === "HEAD") return res.end(), true;
+    return res.end(buf), true;
+  }
+
+  // ── OneDrive 短链：302 跳到一个「最终分享地址」，验证短链还原逻辑 ──
+  if (pathname.startsWith("/od-short")) {
+    res.writeHead(302, { Location: `${origin}/od-final/s!SyntheticOneDriveShare` });
+    return res.end(), true;
+  }
+  if (pathname.startsWith("/od-final")) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end("<html><body>onedrive share page</body></html>"), true;
+  }
+
+  // ── OneDrive Graph API ──
+  if (pathname.startsWith("/v1.0/shares/") && pathname.endsWith("/driveItem")) {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({
+      id: "od-folder",
+      name: "OneDrive 合成分享",
+      folder: { childCount: 2 },
+      parentReference: { driveId: "drive-od-1" },
+      createdBy: { user: { displayName: "合成用户" } },
+    })), true;
+  }
+  if (pathname === "/v1.0/drives/drive-od-1/items/od-folder/children") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({
+      value: [
+        { id: "od-sub", name: "OneDrive 子目录", folder: { childCount: 1 }, size: 0, parentReference: { driveId: "drive-od-1" } },
+        {
+          id: "od-file-1",
+          name: "OneDrive 样本 A.bin",
+          size: F["/files/od-file1.bin"].length,
+          file: { mimeType: "application/octet-stream" },
+          parentReference: { driveId: "drive-od-1" },
+          "@microsoft.graph.downloadUrl": `${origin}/files/od-file1.bin`,
+        },
+      ],
+    })), true;
+  }
+  if (pathname === "/v1.0/drives/drive-od-1/items/od-sub/children") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({
+      value: [{
+        id: "od-file-2",
+        name: "OneDrive 子目录样本.bin",
+        size: F["/files/od-file2.bin"].length,
+        file: { mimeType: "application/octet-stream" },
+        parentReference: { driveId: "drive-od-1" },
+        "@microsoft.graph.downloadUrl": `${origin}/files/od-file2.bin`,
+      }],
+    })), true;
+  }
+  if (pathname.startsWith("/v1.0/")) {
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({ error: { code: "itemNotFound", message: "synthetic not found" } })), true;
+  }
+
+  return false;
+}
+
 
 const OL_TREE = {
   "/": [
@@ -255,6 +376,8 @@ function startMockServers() {
 
     // 新增网盘（阿里云盘 / 天翼云盘 / 通用直链）的合成 mock
     if (handlePanCompatMock(pathname, req, res, { server, state, serveBuffer, FILES })) return;
+    // 国际网盘（Google Drive / OneDrive）的合成 mock
+    if (handleIntlMock(pathname, req, res, { server, state, serveBuffer, FILES })) return;
 
     // OpenList mock API
     if (pathname.startsWith("/api/")) {
@@ -381,6 +504,14 @@ const MOCK_ROUTES = {
       "/api/open/user/getUserInfoForPortal.action",
     ],
   },
+  gdrive: {
+    hosts: ["drive.google.com", "drive.usercontent.google.com", "docs.google.com"],
+    prefixes: ["/drive/folders/", "/file/d/", "/download", "/document/", "/spreadsheets/", "/presentation/"],
+  },
+  onedrive: {
+    hosts: ["graph.microsoft.com"],
+    prefixes: ["/v1.0/shares/", "/v1.0/drives/"],
+  },
 };
 
 function makeMockFetch(mockBase) {
@@ -394,9 +525,14 @@ function makeMockFetch(mockBase) {
       if (u.protocol === "https:" && (host === "127.0.0.1" || host === "localhost")) {
         return fetch(`${mockBase}${u.pathname}${u.search}`, { ...init, redirect: "follow" });
       }
+      // OneDrive 短链：1drv.ms → mock 的短链跳转端点
+      if (host === "1drv.ms" || host === "1drv.live.com") {
+        return fetch(`${mockBase}/od-short${u.pathname}${u.search}`, { ...init, redirect: "follow" });
+      }
       for (const conf of Object.values(MOCK_ROUTES)) {
         if (!conf.hosts.includes(host)) continue;
-        if (!conf.paths.some((p) => u.pathname === p)) {
+        const okPath = (conf.paths || []).some((p) => u.pathname === p) || (conf.prefixes || []).some((p) => u.pathname.startsWith(p));
+        if (!okPath) {
           throw new Error(`测试拦截：未在 mock 中登记的网盘接口 ${raw}`);
         }
         target = `${mockBase}${u.pathname}${u.search}`;
@@ -815,6 +951,70 @@ async function main() {
       const cred = await api(base, "POST", "/api/share/parse", { text: directUrl(mockBase, "/direct/sample.bin").replace("://", "://user:pass@") });
       if (cred.ok) throw new Error("带账号密码的链接应被拒绝");
       return { htmlCode: html.data?.error?.code, noext: noext.data.files[0].name, credCode: cred.data?.error?.code };
+    });
+
+    // 10.5 国际网盘：Google Drive / OneDrive（同样全部走本机合成 mock，不触网）
+    await run("Google Drive 公开文件夹：解析 → 子目录 → 单文件 HEAD 元数据（离线合成 mock）", async () => {
+      const parsed = await api(base, "POST", "/api/share/parse", { text: "https://drive.google.com/drive/folders/gd-folder-root?usp=sharing" });
+      if (!parsed.ok) throw new Error(`解析失败: ${JSON.stringify(parsed.data).slice(0, 300)}`);
+      if (parsed.data.provider !== "gdrive") throw new Error(`provider 应为 gdrive，实际 ${parsed.data.provider}`);
+      if (parsed.data.title !== "Drive 合成文件夹") throw new Error(`标题不符: ${parsed.data.title}`);
+      const names = parsed.data.files.map((f) => f.name).join(",");
+      if (names !== "Drive 子目录,Drive 样本 A.bin") throw new Error(`目录不符: ${names}`);
+
+      const folder = parsed.data.files.find((f) => f.isDir);
+      const sub = await api(base, "POST", "/api/share/children", { parseId: parsed.data.id, folderId: folder.id });
+      if (!sub.ok || sub.data[0]?.name !== "Drive 子目录样本.bin") throw new Error(`子目录不符: ${JSON.stringify(sub.data).slice(0, 200)}`);
+
+      const single = await api(base, "POST", "/api/share/parse", { text: "https://drive.google.com/file/d/gdFile0001AbCdEf/view?usp=sharing" });
+      if (!single.ok) throw new Error(`单文件解析失败: ${JSON.stringify(single.data).slice(0, 300)}`);
+      const f = single.data.files[0];
+      if (f.name !== "Drive 样本 A.bin") throw new Error(`单文件名称错误: ${f.name}`);
+      if (f.size !== FILES["/files/gd-file1.bin"].length) throw new Error(`单文件大小错误: ${f.size}`);
+
+      const detected = await api(base, "POST", "/api/links/detect", {
+        text: "https://drive.google.com/file/d/gdFile0001AbCdEf/view https://1drv.ms/u/s!SyntheticOneDriveShare",
+      });
+      const providers = (detected.data || []).map((x) => x.provider).join(",");
+      if (providers !== "gdrive,onedrive") throw new Error(`链接识别不符: ${providers}`);
+      return { files: names, singleSize: f.size };
+    });
+
+    await run("OneDrive 公开分享：1drv.ms 短链解析 → 子目录 → 下载到本地（目录层级保留、SHA-256 一致）", async () => {
+      const parsed = await api(base, "POST", "/api/share/parse", { text: "https://1drv.ms/f/s!SyntheticOneDriveShare" });
+      if (!parsed.ok) throw new Error(`解析失败: ${JSON.stringify(parsed.data).slice(0, 300)}`);
+      if (parsed.data.provider !== "onedrive") throw new Error(`provider 应为 onedrive，实际 ${parsed.data.provider}`);
+      if (parsed.data.title !== "OneDrive 合成分享") throw new Error(`标题不符: ${parsed.data.title}`);
+      const names = parsed.data.files.map((f) => f.name).join(",");
+      if (names !== "OneDrive 子目录,OneDrive 样本 A.bin") throw new Error(`目录不符: ${names}`);
+
+      const folder = parsed.data.files.find((f) => f.isDir);
+      const sub = await api(base, "POST", "/api/share/children", { parseId: parsed.data.id, folderId: "od-sub" });
+      if (!sub.ok || sub.data[0]?.name !== "OneDrive 子目录样本.bin") throw new Error(`子目录不符: ${JSON.stringify(sub.data).slice(0, 200)}`);
+
+      const tDir = path.join(tmp, "case-onedrive");
+      const dl = await api(base, "POST", "/api/share/download", {
+        parseId: parsed.data.id,
+        fileIds: [folder.id, parsed.data.files.find((f) => f.name === "OneDrive 样本 A.bin").id],
+        targetDir: tDir,
+      });
+      if (!dl.ok) throw new Error(JSON.stringify(dl.data).slice(0, 300));
+      const ids = dl.data.tasks.map((t) => t.id);
+      if (ids.length !== 2) throw new Error(`应展开为 2 个下载任务，实际 ${ids.length}`);
+      for (const id of ids) await waitTask(base, id, (t) => ["completed", "failed"].includes(t.status), 60000);
+      const list = (await api(base, "GET", "/api/downloads")).data.filter((t) => ids.includes(t.id));
+      const expect = {
+        [path.join("OneDrive 子目录", "OneDrive 子目录样本.bin")]: "/files/od-file2.bin",
+        "OneDrive 样本 A.bin": "/files/od-file1.bin",
+      };
+      for (const t of list) {
+        if (t.status !== "completed") throw new Error(`${t.fileName} 下载失败: ${t.error}`);
+        const rel = path.relative(tDir, t.savePath);
+        const key = expect[rel] || expect[path.basename(rel)];
+        if (!key) throw new Error(`目录结构未保留: ${rel}`);
+        if (sha256(fs.readFileSync(t.savePath)) !== sha256(FILES[key])) throw new Error(`${rel} 哈希不一致`);
+      }
+      return { files: list.map((t) => path.relative(tDir, t.savePath)) };
     });
 
     // 11. OpenList 桥接全流程

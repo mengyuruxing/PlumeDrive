@@ -514,7 +514,7 @@ describe("通用直链适配器（mock 契约）", () => {
 describe("适配器注册表", () => {
   it("阿里云盘 / 天翼云盘 / 直链 都已注册，且不会挤掉原有网盘", async () => {
     const registry = await createAdapterRegistry();
-    for (const id of ["quark", "uc", "pan123", "pan115", "baidu", "xunlei", "c139", "lanzou", "ilanzou", "guangya", "openlist", "webdav", "aliyun", "aligo", "direct"]) {
+    for (const id of ["quark", "uc", "pan123", "pan115", "baidu", "xunlei", "c139", "lanzou", "ilanzou", "guangya", "aliyun", "aligo", "gdrive", "onedrive", "openlist", "webdav", "direct"]) {
       expect(registry.has(id as any)).toBe(true);
     }
     const metas = listProviderMetas(registry);
