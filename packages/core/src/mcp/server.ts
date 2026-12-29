@@ -1,8 +1,43 @@
 import http from "node:http";
+import crypto from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CoreFacade } from "../facade.js";
 import type { McpLogEntry } from "../types.js";
 import { createMcpServer } from "./tools.js";
+
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1"]);
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(String(a ?? ""), "utf8");
+  const right = Buffer.from(String(b ?? ""), "utf8");
+  return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function normalizeHostname(raw: string): string {
+  return String(raw || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+/**
+ * MCP 端点的 Host 头校验，与 REST API 的防 DNS Rebinding 校验保持一致：
+ * 只接受本机回环名或配置的监听主机，且端口必须等于实际监听端口。
+ * 缺少该校验时，攻击者可用 DNS 重绑定（页面仍是自己的域名，因此浏览器不发预检、
+ * 也不受 CORS 限制）访问无额外鉴权的本机 MCP 工具面。
+ */
+export function isAllowedMcpHost(hostHeader: string, host: string, port: number): boolean {
+  const raw = String(hostHeader || "").trim().toLowerCase();
+  if (!raw) return false;
+  const match = /^(\[[^\]]+\]|[^:]+?)(?::(\d+))?$/.exec(raw);
+  if (!match) return false;
+  const hostname = normalizeHostname(match[1]);
+  const allowedHosts = new Set([...LOOPBACK_HOSTNAMES, normalizeHostname(host)].filter(Boolean));
+  if (!allowedHosts.has(hostname)) return false;
+  const expectedPort = Number(port);
+  if (Number.isFinite(expectedPort) && expectedPort > 0) {
+    const gotPort = match[2] ? Number(match[2]) : 80; // HTTP 默认端口
+    if (gotPort !== expectedPort) return false;
+  }
+  return true;
+}
 
 export class PlumeMcpServer {
   private httpServer: http.Server | null = null;
@@ -27,11 +62,20 @@ export class PlumeMcpServer {
     await this.stop();
     const { host, port, token } = opts;
 
+    let boundPort = Number(port) || 0;
     const server = http.createServer(async (req, res) => {
-      res.setHeader("Access-Control-Allow-Origin", "http://127.0.0.1");
+      // MCP 端点只服务本机 MCP 客户端（桌面 AI / CLI），不供浏览器跨源读取：
+      // 不返回 Access-Control-Allow-Origin，浏览器一律拿不到响应；Host 校验兜住 DNS 重绑定。
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID");
       res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+
+      // 防 DNS Rebinding：只接受本机 / 配置主机 + 实际监听端口的 Host 头（与 REST API 一致）。
+      if (!isAllowedMcpHost(String(req.headers.host || ""), host, boundPort)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "仅允许从本机访问 MCP 端点" }));
+        return;
+      }
 
       if (req.method === "OPTIONS") {
         res.writeHead(204);
@@ -39,7 +83,7 @@ export class PlumeMcpServer {
         return;
       }
 
-      const reqUrl = new URL(req.url || "/", `http://${req.headers.host || `${host}:${port}`}`);
+      const reqUrl = new URL(req.url || "/", `http://${req.headers.host || `${host}:${boundPort}`}`);
       if (reqUrl.pathname === "/health") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, name: "plumedrive-mcp" }));
@@ -55,7 +99,7 @@ export class PlumeMcpServer {
       if (token) {
         const auth = req.headers.authorization || "";
         const queryToken = reqUrl.searchParams.get("access_token") || "";
-        if (auth !== `Bearer ${token}` && queryToken !== token) {
+        if (!timingSafeEqual(auth, `Bearer ${token}`) && !timingSafeEqual(queryToken, token)) {
           res.writeHead(401, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "Unauthorized MCP token" }));
           return;
@@ -118,8 +162,10 @@ export class PlumeMcpServer {
         resolve();
       });
     });
+    const addr = server.address();
+    if (addr && typeof addr === "object") boundPort = addr.port;
     this.httpServer = server;
-    this.currentUrl = `http://${host}:${port}/mcp`;
+    this.currentUrl = `http://${host}:${boundPort}/mcp`;
     return this.currentUrl;
   }
 

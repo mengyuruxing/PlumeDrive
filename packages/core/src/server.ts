@@ -134,6 +134,36 @@ function joinSafe(root: string, relSegments: string[]): string {
   return target;
 }
 
+/**
+ * 把请求路径解析为前端构建目录内的文件；越界、目录或非法编码统一回退到 index.html（SPA 路由）。
+ * - 非法 % 序列的 decodeURIComponent 会抛错，这里必须回退而不是把 500 抛给用户。
+ * - 越界判断带 path.sep，避免 webDist 的同前缀兄弟目录（如 dist-old）被当成目录内部路径。
+ */
+export function resolveWebAssetPath(webDist: string | undefined | null, reqPath: string): string | null {
+  if (!webDist) return null;
+  const root = path.resolve(webDist);
+  let rel = "";
+  try {
+    rel = decodeURIComponent(String(reqPath || "/")).replace(/^\/+/, "");
+  } catch {
+    rel = "";
+  }
+  const index = path.join(root, "index.html");
+  const candidate = path.resolve(root, rel || "index.html");
+  const inside = candidate === root || candidate.startsWith(root + path.sep);
+  try {
+    if (inside && fs.existsSync(candidate) && !fs.statSync(candidate).isDirectory()) return candidate;
+  } catch {
+    // stat 失败（权限、路径过长等）按未命中处理，回退到 index.html
+  }
+  try {
+    if (fs.existsSync(index)) return index;
+  } catch {
+    // 忽略
+  }
+  return null;
+}
+
 /** 去除 JSONC 注释（保留字符串内部的斜杠与星号） */
 function stripJsonComments(input: string): string {
   let out = "";
@@ -1090,7 +1120,10 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
   app.use("*", cors({
     origin: (origin) => {
       if (!origin) return "http://127.0.0.1";
-      if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin) || origin === "null") return origin;
+      // 只放行本机回环页面。此前额外放行 "null"，等于允许任意网页用沙盒 iframe
+      // （或本地 file:// 页面）以不透明源读写本机 API；本机 API 没有额外令牌，
+      // Origin 校验是唯一边界，因此不再放行 "null"。
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return origin;
       return "";
     },
     allowHeaders: ["Content-Type", "Authorization", "Mcp-Session-Id", "MCP-Protocol-Version"],
@@ -1489,11 +1522,8 @@ export async function startPlumeServer(opts: StartPlumeServerOptions = {}) {
     if (!webDist) {
       return c.text("PlumeDrive 后端核心已运行。前端尚未构建：请先运行 pnpm --filter @plumedrive/web build，或访问开发服务器 http://127.0.0.1:5173", 200);
     }
-    const rel = decodeURIComponent(reqPath).replace(/^\/+/, "");
-    let filePath = path.resolve(webDist, rel || "index.html");
-    if (!filePath.startsWith(path.resolve(webDist)) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(webDist, "index.html");
-    }
+    const filePath = resolveWebAssetPath(webDist, reqPath);
+    if (!filePath) return c.json({ error: { code: "NOT_FOUND", message: "前端资源不存在" } }, 404);
     const ext = path.extname(filePath).toLowerCase();
     const buf = fs.readFileSync(filePath);
     return new Response(new Uint8Array(buf), { headers: { "Content-Type": MIME[ext] || "application/octet-stream" } });
