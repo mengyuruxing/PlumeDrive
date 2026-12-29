@@ -2,6 +2,15 @@
 
 本项目遵循语义化版本（Semantic Versioning）思路记录公开变更。本文件从 **v0.2.0** 开始记录；更早版本未在此文件回溯整理。
 
+## [Unreleased]
+
+### 安全：本机 API 边界收紧
+
+- **REST CORS 不再放行不透明源**：移除对 `Origin: null` 的放行。此前任意网页都能用 `sandbox` iframe（不透明源）读写 `127.0.0.1` 的本机 API——本机 API 没有额外令牌，Origin 是唯一边界；现在只回显本机回环页面的 Origin。
+- **MCP 端点补 Host 校验**：`/mcp` 新增 Host 头校验（只接受本机回环名或配置主机 + 实际监听端口），与 REST API 保持一致，堵住 DNS 重绑定直达无鉴权 MCP 工具面的路径；令牌比较改为常量时间；不再返回 `Access-Control-Allow-Origin`（浏览器不可跨源读取，MCP 只服务本机客户端）。
+- **静态资源解析加固**：越界判断改用 `path.sep`，避免 `dist-old` 这类同前缀兄弟目录被误当目录内部；非法 `%` 编码不再 500，与其他未知路径一样回退 `index.html`。
+- **测试与 CI**：新增 `packages/core/tests/security-boundaries.test.ts`（CORS 不透明源拒绝、MCP Host/令牌校验、静态路径越界与非法编码回退）；新增 `.github/workflows/ci.yml`（Windows + Node 24：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`），`pnpm test` 现为 155 项。
+
 ## [0.4.0] - 2026-12-27
 
 ### 版本号
